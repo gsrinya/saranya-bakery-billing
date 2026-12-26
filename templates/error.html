@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}Error {{ code }} — {{ bakery_name }}{% endblock %}
+{% block body %}
+<div class="card auth-card" style="text-align: center;">
+  <h1>Error {{ code }}</h1>
+  <p class="muted">{{ message }}</p>
+  <a href="{{ url_for('billing') }}" class="btn">Back to Billing</a>
+</div>
+{% endblock %}

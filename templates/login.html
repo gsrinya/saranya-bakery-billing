@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}Sign In — {{ bakery_name }}{% endblock %}
+{% block body %}
+<div class="card auth-card">
+  <h1 style="margin-bottom:2px;">{{ bakery_name }}</h1>
+  <div class="receipt-caption" style="margin-bottom:10px;">{{ bakery_caption }}</div>
+  <p class="muted">Sign in to manage products, create bills, and view profit &amp; loss.</p>
+  <form method="post" class="form-stack">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="next" value="{{ next_url }}">
+    <label class="field">
+      Username
+      <input type="text" name="username" value="{{ username or '' }}" required autocomplete="username" autofocus>
+    </label>
+    <label class="field">
+      Password
+      <input type="password" name="password" required autocomplete="current-password">
+    </label>
+    <button type="submit" class="mobile-full">Sign in</button>
+  </form>
+</div>
+{% endblock %}

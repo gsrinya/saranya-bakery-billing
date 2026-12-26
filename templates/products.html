@@ -1,0 +1,129 @@
+{% extends "base.html" %}
+{% block title %}Products — {{ bakery_name }}{% endblock %}
+{% block body %}
+<h1>Products</h1>
+
+<div class="card">
+  <h2 style="margin-top:0;">Add new product</h2>
+  <form method="post" class="form-grid">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label class="field">
+      Item name
+      <input type="text" name="name" placeholder="e.g. Veg Puff" required>
+    </label>
+    <label class="field">
+      Cost (₹)
+      <input type="number" name="cost" step="0.01" min="0" inputmode="decimal" placeholder="10.00" required>
+    </label>
+    <label class="field">
+      Selling price (₹)
+      <input type="number" name="price" step="0.01" min="0" inputmode="decimal" placeholder="20.00" required>
+    </label>
+    <label class="field">
+      Stock
+      <input type="number" name="stock" step="1" min="0" inputmode="numeric" placeholder="20" required>
+    </label>
+    <button type="submit" class="mobile-full">Add product</button>
+  </form>
+</div>
+
+<div class="card">
+  <h2 style="margin-top:0;">Current inventory</h2>
+  {% if products %}
+  <div class="table-wrap">
+    <table class="responsive">
+      <thead>
+        <tr>
+          <th>Item</th>
+          <th class="num">Cost</th>
+          <th class="num">Price</th>
+          <th class="num">Stock</th>
+          <th>Restock</th>
+          <th>Waste</th>
+          <th>Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for p in products %}
+        <tr>
+          <td data-label="Item" class="full-row"><strong>{{ p.name }}</strong></td>
+          <td data-label="Cost" class="num">{{ p.cost|inr }}</td>
+          <td data-label="Price" class="num">
+            {{ p.price|inr }}
+            {% if p.price < p.cost %}<span class="badge low" title="Selling price is below cost">Below cost</span>{% endif %}
+          </td>
+          <td data-label="Stock" class="num">
+            <span class="badge {{ 'low' if p.stock <= 3 }}">{{ p.stock }}</span>
+          </td>
+          <td data-label="Restock">
+            <form method="post" action="{{ url_for('restock_product', pid=p.id) }}" class="inline-form">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <input type="number" name="qty" min="1" step="1" inputmode="numeric" placeholder="+Qty" required aria-label="Add stock for {{ p.name }}" class="mini-qty">
+              <button type="submit" class="btn-secondary btn-sm btn-touch">Add</button>
+            </form>
+          </td>
+          <td data-label="Waste">
+            {% if p.stock > 0 %}
+            <form method="post" action="{{ url_for('waste', pid=p.id) }}" class="inline-form">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <input type="number" name="qty" min="1" max="{{ p.stock }}" step="1" inputmode="numeric" placeholder="Qty" required aria-label="Wasted {{ p.name }}" class="mini-qty">
+              <button type="submit" class="btn-secondary btn-sm btn-touch">Waste</button>
+            </form>
+            {% else %}
+            <span class="muted">Out of stock</span>
+            {% endif %}
+          </td>
+          <td data-label="Actions">
+            <div class="actions">
+              <a href="{{ url_for('edit_product', pid=p.id) }}" class="btn btn-secondary btn-sm btn-touch">Edit</a>
+              <form method="post" action="{{ url_for('delete_product', pid=p.id) }}" style="margin:0;" data-confirm="Delete {{ p.name }}? Past bills and reports will stay unchanged.">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <button type="submit" class="btn-danger btn-sm btn-touch">Delete</button>
+              </form>
+            </div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="empty">No products yet. Add your first bakery item above.</div>
+  {% endif %}
+</div>
+
+{% if recent_waste %}
+<div class="card">
+  <h2 style="margin-top:0;">Recent waste log</h2>
+  <div class="table-wrap">
+    <table class="responsive">
+      <thead>
+        <tr>
+          <th>Date</th>
+          <th>Item</th>
+          <th class="num">Qty</th>
+          <th class="num">Cost (loss)</th>
+          <th>Action</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for w in recent_waste %}
+        <tr>
+          <td data-label="Date">{{ w.day }}</td>
+          <td data-label="Item"><strong>{{ w.product_name }}</strong></td>
+          <td data-label="Qty" class="num">{{ w.qty }}</td>
+          <td data-label="Cost (loss)" class="num loss">{{ w.cost|inr }}</td>
+          <td data-label="Action">
+            <form method="post" action="{{ url_for('undo_waste', wid=w.id) }}" style="margin:0;" data-confirm="Undo waste of {{ w.qty }} {{ w.product_name }}?">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <button type="submit" class="btn-secondary btn-sm btn-touch">Undo</button>
+            </form>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,125 @@
+{% extends "base.html" %}
+{% block title %}Profit &amp; Loss — {{ bakery_name }}{% endblock %}
+{% block body %}
+<div class="page-head">
+  <h1>Profit &amp; Loss</h1>
+  <form method="get" class="inline-form">
+    <input type="date" name="day" value="{{ day }}" aria-label="Select report date" style="width:auto;">
+    <button type="submit" class="btn-secondary">Show day</button>
+  </form>
+</div>
+
+<p class="muted" style="margin-top:-6px;">
+  Formula: <strong>Profit = Sales (after discount, without tax) − Cost of items sold or wasted</strong>
+</p>
+
+<div class="kpi-grid">
+  <div class="kpi">
+    <div class="kpi-label">Sales on {{ day }}</div>
+    <div class="kpi-val">{{ day_totals.sales|inr }}</div>
+  </div>
+  <div class="kpi">
+    <div class="kpi-label">Cost (sold + wasted)</div>
+    <div class="kpi-val">{{ day_totals.cost|inr }}</div>
+  </div>
+  <div class="kpi">
+    <div class="kpi-label">Tax collected (info)</div>
+    <div class="kpi-val">{{ day_totals.tax|inr }}</div>
+  </div>
+  <div class="kpi">
+    <div class="kpi-label">{{ 'Loss' if day_totals.profit < 0 else 'Profit' }} on {{ day }}</div>
+    <div class="kpi-val {{ 'loss' if day_totals.profit < 0 else 'gain' }}">
+      {{ day_totals.profit|abs|inr }}
+    </div>
+  </div>
+</div>
+
+<h2>Daily by product ({{ day }})</h2>
+<div class="card">
+  {% if daily %}
+  <div class="table-wrap">
+    <table class="responsive">
+      <thead>
+        <tr>
+          <th>Product</th>
+          <th class="num">Sold</th>
+          <th class="num">Wasted</th>
+          <th class="num">Sales (no tax)</th>
+          <th class="num">Cost</th>
+          <th class="num">Tax (info)</th>
+          <th class="num">Profit / Loss</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for r in daily %}
+        <tr>
+          <td data-label="Product" class="full-row"><strong>{{ r.product }}</strong></td>
+          <td data-label="Sold" class="num">{{ r.sold_qty }}</td>
+          <td data-label="Wasted" class="num">{{ r.wasted_qty }}</td>
+          <td data-label="Sales (no tax)" class="num">{{ r.sales|inr }}</td>
+          <td data-label="Cost" class="num">{{ r.cost|inr }}</td>
+          <td data-label="Tax (info)" class="num muted">{{ r.tax|inr }}</td>
+          <td data-label="Profit / Loss" class="num {{ 'loss' if r.profit < 0 else 'gain' }}">
+            {{ 'Loss' if r.profit < 0 else 'Profit' }} {{ r.profit|abs|inr }}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+      <tfoot>
+        <tr>
+          <td data-label="Row" class="full-row">Total ({{ day }})</td>
+          <td data-label="Sold" class="num">{{ day_totals.sold_qty }}</td>
+          <td data-label="Wasted" class="num">{{ day_totals.wasted_qty }}</td>
+          <td data-label="Sales (no tax)" class="num">{{ day_totals.sales|inr }}</td>
+          <td data-label="Cost" class="num">{{ day_totals.cost|inr }}</td>
+          <td data-label="Tax (info)" class="num muted">{{ day_totals.tax|inr }}</td>
+          <td data-label="Profit / Loss" class="num {{ 'loss' if day_totals.profit < 0 else 'gain' }}">
+            {{ 'Loss' if day_totals.profit < 0 else 'Profit' }} {{ day_totals.profit|abs|inr }}
+          </td>
+        </tr>
+      </tfoot>
+    </table>
+  </div>
+  {% else %}
+  <div class="empty">Nothing recorded for {{ day }}.</div>
+  {% endif %}
+</div>
+
+<h2>Monthly summary</h2>
+<div class="card">
+  {% if monthly %}
+  <div class="table-wrap">
+    <table class="responsive">
+      <thead>
+        <tr>
+          <th>Month</th>
+          <th class="num">Sold</th>
+          <th class="num">Wasted</th>
+          <th class="num">Sales (no tax)</th>
+          <th class="num">Cost</th>
+          <th class="num">Tax (info)</th>
+          <th class="num">Profit / Loss</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for r in monthly %}
+        <tr>
+          <td data-label="Month" class="full-row"><strong>{{ r.month }}</strong></td>
+          <td data-label="Sold" class="num">{{ r.sold_qty }}</td>
+          <td data-label="Wasted" class="num">{{ r.wasted_qty }}</td>
+          <td data-label="Sales (no tax)" class="num">{{ r.sales|inr }}</td>
+          <td data-label="Cost" class="num">{{ r.cost|inr }}</td>
+          <td data-label="Tax (info)" class="num muted">{{ r.tax|inr }}</td>
+          <td data-label="Profit / Loss" class="num {{ 'loss' if r.profit < 0 else 'gain' }}">
+            {{ 'Loss' if r.profit < 0 else 'Profit' }} {{ r.profit|abs|inr }}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="empty">Nothing recorded yet.</div>
+  {% endif %}
+</div>
+{% endblock %}

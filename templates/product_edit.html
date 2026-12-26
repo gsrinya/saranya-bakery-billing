@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}Edit {{ product.name }} — {{ bakery_name }}{% endblock %}
+{% block body %}
+<div class="page-head">
+  <h1>Edit Product</h1>
+  <a href="{{ url_for('products') }}" class="btn btn-secondary btn-sm">&larr; Back to products</a>
+</div>
+
+<div class="card" style="max-width: 560px;">
+  <p class="muted" style="margin-top:0;">Changing name, cost, or price only affects future bills and waste entries. Old bills and reports stay unchanged.</p>
+  <form method="post" class="form-stack">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="seen_stock" value="{{ seen_stock if seen_stock is defined else product.stock }}">
+    <label class="field">
+      Item name
+      <input type="text" name="name" value="{{ product.name }}" required>
+    </label>
+    <div class="form-grid">
+      <label class="field">
+        Cost (₹)
+        <input type="number" name="cost" step="0.01" min="0" inputmode="decimal" value="{{ product.cost }}" required>
+      </label>
+      <label class="field">
+        Selling price (₹)
+        <input type="number" name="price" step="0.01" min="0" inputmode="decimal" value="{{ product.price }}" required>
+      </label>
+      <label class="field">
+        Stock
+        <input type="number" name="stock" step="1" min="0" inputmode="numeric" value="{{ product.stock }}" required>
+      </label>
+    </div>
+    <div class="actions">
+      <button type="submit">Save changes</button>
+      <a href="{{ url_for('products') }}" class="btn btn-secondary">Cancel</a>
+    </div>
+  </form>
+</div>
+{% endblock %}

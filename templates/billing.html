@@ -1,0 +1,236 @@
+{% extends "base.html" %}
+{% block title %}New Bill — {{ bakery_name }}{% endblock %}
+{% block body %}
+<div class="page-head">
+  <h1>New Bill</h1>
+  <a href="{{ url_for('bills') }}" class="btn btn-secondary btn-sm">Recent bills</a>
+</div>
+
+<form method="post" class="card" id="bill-form">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <input type="hidden" name="idempotency_key" value="{{ idempotency_key }}">
+
+  {% if products %}
+  <div class="search-bar">
+    <input type="text" id="item-search" placeholder="Search bakery items..." aria-label="Search bakery items">
+    <button type="button" id="item-search-clear" class="btn-secondary btn-sm btn-touch">Clear</button>
+  </div>
+  <div class="table-wrap">
+    <table class="responsive bill-items-table">
+      <thead>
+        <tr>
+          <th>Item</th>
+          <th class="num">Price</th>
+          <th class="num">Stock</th>
+          <th class="num">Quantity</th>
+          <th class="num">Amount</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for p in products %}
+        <tr class="bill-row" data-search="{{ p.name|lower }}">
+          <td data-label="Item" class="full-row bill-item-head"><strong>{{ p.name }}</strong></td>
+          <td data-label="Price" class="num bill-item-meta">{{ p.price|inr }} <span class="badge mobile-only {{ 'low' if p.stock <= 3 }}" title="Stock left">{{ p.stock }} left</span></td>
+          <td data-label="Stock" class="num desktop-only"><span class="badge {{ 'low' if p.stock <= 3 }}">{{ p.stock }}</span></td>
+          <td data-label="Quantity" class="num bill-item-qty">
+            <div class="stepper">
+              <button type="button" class="step-btn" data-step="-1" aria-label="Decrease {{ p.name }}" {% if p.stock == 0 %}disabled{% endif %}>−</button>
+              <input
+                type="number"
+                name="q{{ p.id }}"
+                min="0"
+                max="{{ p.stock }}"
+                step="1"
+                value="0"
+                inputmode="numeric"
+                data-name="{{ p.name }}"
+                data-price="{{ p.price }}"
+                data-line-id="line-{{ p.id }}"
+                aria-label="Quantity of {{ p.name }}"
+                {% if p.stock == 0 %}disabled{% endif %}
+              >
+              <button type="button" class="step-btn" data-step="1" aria-label="Increase {{ p.name }}" {% if p.stock == 0 %}disabled{% endif %}>+</button>
+            </div>
+          </td>
+          <td data-label="Amount" class="num bill-item-amt" id="line-{{ p.id }}">₹0.00</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <p id="no-search-match" class="empty" style="display:none; padding:12px;">No matching items found.</p>
+
+  <div class="form-grid" style="margin-top: 16px;">
+    <label class="field">
+      Discount
+      <div class="discount-group">
+        <select name="discount_type" id="discount_type" aria-label="Discount type">
+          <option value="percent">%</option>
+          <option value="flat">₹</option>
+        </select>
+        <input type="number" name="discount_value" id="discount_value" min="0" step="0.01" value="0" inputmode="decimal" placeholder="0">
+      </div>
+    </label>
+    <label class="field">
+      Tax / GST (%)
+      <input type="number" name="tax_percent" id="tax_percent" min="0" max="100" step="0.01" value="0" inputmode="decimal" placeholder="0">
+    </label>
+  </div>
+
+  <div class="totals-box" aria-live="polite">
+    <div class="totals-row"><span>Subtotal</span><span id="sum-subtotal">₹0.00</span></div>
+    <div class="totals-row"><span>Discount</span><span id="sum-discount">−₹0.00</span></div>
+    <div class="totals-row"><span>Taxable amount</span><span id="sum-taxable">₹0.00</span></div>
+    <div class="totals-row"><span>Tax / GST</span><span id="sum-tax">₹0.00</span></div>
+    <div class="totals-row grand"><span>Total</span><span id="sum-total">₹0.00</span></div>
+    <p id="bill-warning" class="loss" style="margin:4px 0 0; font-size:0.88rem; display:none;"></p>
+  </div>
+
+  <div class="actions" style="justify-content: flex-end; margin-top: 14px;">
+    <button type="submit" class="mobile-full">Save &amp; print bill</button>
+  </div>
+
+  <div class="sticky-bill-bar no-print">
+    <div class="sticky-total">
+      <small id="sticky-items">0 items</small>
+      <strong id="sticky-total">₹0.00</strong>
+    </div>
+    <button type="submit">Save bill</button>
+  </div>
+  {% else %}
+  <div class="empty">
+    <p>No products added yet.</p>
+    <a href="{{ url_for('products') }}" class="btn">Add your first product</a>
+  </div>
+  {% endif %}
+</form>
+
+<script nonce="{{ csp_nonce }}">
+(() => {
+  const form = document.getElementById("bill-form");
+  const dTypeEl = document.getElementById("discount_type");
+  if (!form || !dTypeEl) return;
+
+  const fmt = (n) => {
+    const val = Math.round((Number(n) + Number.EPSILON) * 100) / 100;
+    return "₹" + val.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  };
+
+  const clampNum = (v, min = 0) => {
+    const n = Number(v);
+    return Number.isFinite(n) && n >= min ? n : 0;
+  };
+
+  const recalc = () => {
+    let subtotal = 0;
+    let totalItems = 0;
+    let stockWarn = "";
+    form.querySelectorAll("[data-price]").forEach((input) => {
+      const rawVal = Number(input.value);
+      const maxStock = Number(input.max);
+      const qty = Math.max(0, Math.floor(clampNum(input.value)));
+      totalItems += qty;
+      if (Number.isFinite(rawVal) && rawVal > maxStock) {
+        stockWarn = `${input.dataset.name}: only ${maxStock} in stock.`;
+        input.style.borderColor = "#b3261e";
+      } else if (Number.isFinite(rawVal) && rawVal < 0) {
+        stockWarn = `${input.dataset.name}: quantity cannot be negative.`;
+        input.style.borderColor = "#b3261e";
+      } else {
+        input.style.borderColor = "";
+      }
+      const price = clampNum(input.dataset.price);
+      const line = Math.round(qty * price * 100) / 100;
+      subtotal += line;
+      const cell = document.getElementById(input.dataset.lineId);
+      if (cell) cell.textContent = fmt(line);
+    });
+    subtotal = Math.round(subtotal * 100) / 100;
+
+    const dType = dTypeEl.value;
+    const dVal = clampNum(document.getElementById("discount_value").value);
+    const taxPct = clampNum(document.getElementById("tax_percent").value);
+    const warning = document.getElementById("bill-warning");
+
+    let discAmt = 0;
+    let warnMsg = stockWarn;
+    if (dType === "percent") {
+      if (dVal > 100) warnMsg = "Percentage discount cannot exceed 100%.";
+      discAmt = Math.round(subtotal * Math.min(dVal, 100) / 100 * 100) / 100;
+    } else {
+      if (dVal > subtotal) warnMsg = "Flat discount cannot exceed the subtotal.";
+      discAmt = Math.min(dVal, subtotal);
+    }
+    if (taxPct > 100) warnMsg = "Tax cannot exceed 100%.";
+
+    const taxable = Math.max(0, Math.round((subtotal - discAmt) * 100) / 100);
+    const taxAmt = Math.round(taxable * Math.min(taxPct, 100) / 100 * 100) / 100;
+    const total = Math.round((taxable + taxAmt) * 100) / 100;
+
+    document.getElementById("sum-subtotal").textContent = fmt(subtotal);
+    document.getElementById("sum-discount").textContent = "−" + fmt(discAmt);
+    document.getElementById("sum-taxable").textContent = fmt(taxable);
+    document.getElementById("sum-tax").textContent = fmt(taxAmt);
+    document.getElementById("sum-total").textContent = fmt(total);
+
+    const stickyTotal = document.getElementById("sticky-total");
+    const stickyItems = document.getElementById("sticky-items");
+    if (stickyTotal) stickyTotal.textContent = fmt(total);
+    if (stickyItems) stickyItems.textContent = `${totalItems} item${totalItems === 1 ? "" : "s"}`;
+
+    if (warnMsg) {
+      warning.textContent = warnMsg;
+      warning.style.display = "block";
+    } else {
+      warning.style.display = "none";
+    }
+  };
+
+  const searchInput = document.getElementById("item-search");
+  const clearBtn = document.getElementById("item-search-clear");
+  const noMatch = document.getElementById("no-search-match");
+  const applySearch = () => {
+    if (!searchInput) return;
+    const q = searchInput.value.trim().toLowerCase();
+    let visible = 0;
+    form.querySelectorAll(".bill-row").forEach((row) => {
+      const match = !q || row.dataset.search.includes(q);
+      row.style.display = match ? "" : "none";
+      if (match) visible += 1;
+    });
+    if (noMatch) noMatch.style.display = visible === 0 ? "block" : "none";
+  };
+  if (searchInput) searchInput.addEventListener("input", applySearch);
+  if (clearBtn) {
+    clearBtn.addEventListener("click", () => {
+      searchInput.value = "";
+      applySearch();
+      searchInput.focus();
+    });
+  }
+
+  form.querySelectorAll(".step-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const input = btn.parentElement.querySelector("input[type='number']");
+      if (!input || input.disabled) return;
+      const max = Number(input.max);
+      const next = Math.max(0, Math.min(max, (parseInt(input.value, 10) || 0) + Number(btn.dataset.step)));
+      input.value = next;
+      recalc();
+    });
+  });
+
+  form.addEventListener("submit", () => {
+    const btns = form.querySelectorAll("button[type='submit']");
+    btns.forEach((b) => {
+      b.disabled = true;
+      b.textContent = "Saving...";
+    });
+  });
+
+  form.addEventListener("input", recalc);
+  form.addEventListener("change", recalc);
+  recalc();
+})();
+</script>
+{% endblock %}

@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}Create Owner Account — {{ bakery_name }}{% endblock %}
+{% block body %}
+<div class="card auth-card">
+  <h1 style="margin-bottom:2px;">{{ bakery_name }}</h1>
+  <div class="receipt-caption" style="margin-bottom:10px;">{{ bakery_caption }}</div>
+  <p class="muted">Create your owner login to get started. This screen closes once an account is created.</p>
+  <form method="post" class="form-stack">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label class="field">
+      Username
+      <input type="text" name="username" value="{{ username or '' }}" minlength="3" required autocomplete="username" autofocus>
+    </label>
+    <label class="field">
+      Password (at least 6 characters)
+      <input type="password" name="password" minlength="6" required autocomplete="new-password">
+    </label>
+    <label class="field">
+      Confirm password
+      <input type="password" name="confirm_password" minlength="6" required autocomplete="new-password">
+    </label>
+    <button type="submit" class="mobile-full">Create account</button>
+  </form>
+</div>
+{% endblock %}
