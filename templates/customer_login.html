@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}Customer Sign In — {{ bakery_name }}{% endblock %}
+{% block body %}
+<div class="card auth-card">
+  <h1 style="margin-bottom:2px;">{{ bakery_name }}</h1>
+  <div class="receipt-caption" style="margin-bottom:10px;">{{ bakery_caption }}</div>
+  <p class="muted"><strong>Customer Login:</strong> view your loyalty badge, orders, and bills.</p>
+  <form method="post" class="form-stack">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="next" value="{{ next_url }}">
+    <label class="field">
+      Email address
+      <input type="email" name="email" value="{{ email or '' }}" required autocomplete="email" autofocus>
+    </label>
+    <label class="field">
+      Password
+      <input type="password" name="password" required autocomplete="current-password">
+    </label>
+    <button type="submit" class="mobile-full">Sign in</button>
+  </form>
+  <div class="auth-links">
+    <a href="{{ url_for('customer_forgot_password') }}">Forgot password?</a>
+    <a href="{{ url_for('customer_register', next=next_url) }}">New customer? Create an account</a>
+    <a href="{{ url_for('shop') }}">Browse shop without signing in</a>
+    <a href="{{ url_for('login') }}" class="muted" style="font-weight:500;">Bakery owner? Sign in here</a>
+  </div>
+</div>
+{% endblock %}

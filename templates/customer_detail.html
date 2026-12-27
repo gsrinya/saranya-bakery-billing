@@ -1,0 +1,142 @@
+{% extends "base.html" %}
+{% block title %}{{ customer.name }} — {{ bakery_name }}{% endblock %}
+{% block body %}
+<div class="page-head">
+  <div>
+    <h1 style="margin-bottom:4px;">{{ customer.name }}</h1>
+    <div class="actions">
+      <span class="badge {{ customer.badge_class }}">{{ customer.badge_label }}</span>
+      <span class="muted">Phone: {{ customer.phone or 'Not provided' }}</span>
+    </div>
+  </div>
+  <div class="actions">
+    <a href="{{ url_for('edit_customer', cid=customer.id) }}" class="btn btn-secondary btn-sm">Edit</a>
+    <a href="{{ url_for('customers') }}" class="btn btn-secondary btn-sm">&larr; Customers</a>
+  </div>
+</div>
+
+<div class="kpi-grid">
+  <div class="kpi">
+    <div class="kpi-label">Orders (last {{ settings.category_window_days }} days)</div>
+    <div class="kpi-val">{{ customer.window_orders }}</div>
+  </div>
+  <div class="kpi">
+    <div class="kpi-label">Spent (last {{ settings.category_window_days }} days)</div>
+    <div class="kpi-val">{{ customer.window_spent|inr }}</div>
+  </div>
+  <div class="kpi">
+    <div class="kpi-label">All-time orders</div>
+    <div class="kpi-val">{{ customer.total_orders }}</div>
+  </div>
+  <div class="kpi">
+    <div class="kpi-label">All-time spent</div>
+    <div class="kpi-val">{{ customer.total_spent|inr }}</div>
+  </div>
+</div>
+
+<div class="card">
+  <h2 style="margin-top:0;">Loyalty Progress ({{ customer.window_start }} to {{ customer.window_end }})</h2>
+  <p style="margin:0 0 12px;">
+    Current badge: <span class="badge {{ customer.badge_class }}">{{ customer.badge_label }}</span> —
+    <strong>{{ customer.progress_text }}</strong>
+  </p>
+  <div class="form-grid">
+    <div>
+      <div class="progress-note" style="margin-bottom:4px;">
+        Orders goal ({{ customer.window_orders }} / {{ settings.regular_min_orders if customer.category == 'Normal' else settings.star_min_orders }})
+      </div>
+      <div class="progress-track">
+        <div class="progress-fill" style="width: {{ customer.orders_pct }}%;"></div>
+      </div>
+    </div>
+    <div>
+      <div class="progress-note" style="margin-bottom:4px;">
+        Star spend goal ({{ customer.window_spent|inr }} / {{ settings.star_min_spend|inr }})
+      </div>
+      <div class="progress-track">
+        <div class="progress-fill spend" style="width: {{ customer.spend_pct }}%;"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<h2>Order History</h2>
+<form method="get" class="card form-grid">
+  <label class="field">
+    From date
+    <input type="date" name="from" value="{{ from_day }}">
+  </label>
+  <label class="field">
+    To date
+    <input type="date" name="to" value="{{ to_day }}">
+  </label>
+  <label class="field">
+    Order type
+    <select name="type">
+      <option value="all" {{ 'selected' if order_type == 'all' }}>All types</option>
+      <option value="bulk" {{ 'selected' if order_type == 'bulk' }}>Bulk ({{ bulk_min_items }}+ items)</option>
+      <option value="regular" {{ 'selected' if order_type == 'regular' }}>Regular (&lt; {{ bulk_min_items }} items)</option>
+    </select>
+  </label>
+  <div class="actions">
+    <button type="submit" class="btn-secondary btn-touch">Filter</button>
+    {% if from_day or to_day or order_type != 'all' %}
+      <a href="{{ url_for('customer_detail', cid=customer.id) }}" class="btn btn-secondary btn-touch">Clear</a>
+    {% endif %}
+  </div>
+</form>
+
+<div class="card">
+  {% if orders %}
+  <div class="table-wrap">
+    <table class="responsive">
+      <thead>
+        <tr>
+          <th>Bill #</th>
+          <th>Date</th>
+          <th>Type</th>
+          <th class="num">Items</th>
+          <th>Status</th>
+          <th class="num">Total</th>
+          <th>Action</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for o in orders %}
+        {% set is_bulk = o.item_count >= bulk_min_items %}
+        <tr class="{{ 'row-voided' if o.status == 'voided' }}">
+          <td data-label="Bill #"><strong>#{{ o.id }}</strong></td>
+          <td data-label="Date">{{ o.day }}</td>
+          <td data-label="Type">
+            <span class="badge {{ 'badge-bulk' if is_bulk else 'badge-regular' }}">
+              {{ 'Bulk' if is_bulk else 'Regular' }}
+            </span>
+          </td>
+          <td data-label="Items" class="num">{{ o.item_count }}</td>
+          <td data-label="Status">
+            {% if o.status == 'voided' %}
+              <span class="badge low">VOIDED</span>
+            {% else %}
+              <span class="badge ok">Active</span>
+            {% endif %}
+          </td>
+          <td data-label="Total" class="num">
+            {% if o.status == 'voided' %}
+              <s class="muted">{{ o.total|inr }}</s>
+            {% else %}
+              <strong>{{ o.total|inr }}</strong>
+            {% endif %}
+          </td>
+          <td data-label="Action">
+            <a href="{{ url_for('view_bill', bill_id=o.id) }}" class="btn btn-secondary btn-sm btn-touch">View / Print</a>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="empty">No orders found for this customer{% if from_day or to_day or order_type != 'all' %} with these filters{% endif %}.</div>
+  {% endif %}
+</div>
+{% endblock %}

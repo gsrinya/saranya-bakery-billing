@@ -1,0 +1,188 @@
+{% extends "base.html" %}
+{% block title %}Offers &amp; Combos — {{ bakery_name }}{% endblock %}
+{% block body %}
+<div class="page-head">
+  <h1>Festival Offers &amp; Combos</h1>
+  <div class="actions">
+    <a href="{{ url_for('star_events') }}" class="btn btn-secondary btn-sm">Star events</a>
+    <a href="{{ url_for('settings_page') }}" class="btn btn-secondary btn-sm">Stacking rule</a>
+  </div>
+</div>
+
+{% if solemn %}
+<div class="flash error" role="alert">
+  Today is <strong>{{ solemn.name }}</strong> (solemn day). Automatic offers are paused for today.
+</div>
+{% endif %}
+
+<p class="muted" style="margin-top:-4px;">
+  Offers apply automatically during billing within their start/end dates.
+  Rule: <strong>{{ 'Multiple offers can stack' if settings.allow_offer_stacking else 'One offer per item (highest saving wins)' }}</strong>
+  (change in <a href="{{ url_for('settings_page') }}">Settings</a>).
+  Old bills never change if you edit or delete an offer later.
+</p>
+
+<div class="card">
+  <h2 style="margin-top:0;">Create offer or combo</h2>
+  <form method="post" class="form-stack">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="action" value="add">
+    <div class="form-grid">
+      <label class="field">
+        Offer name
+        <input type="text" name="name" placeholder="e.g. Sankranti 10% Off" required>
+      </label>
+      <label class="field">
+        Offer type
+        <select name="offer_type" id="offer_type">
+          <option value="percent">Percentage (% off)</option>
+          <option value="flat">Flat amount (₹ off)</option>
+          <option value="combo">Combo bundle (₹ off per bundle)</option>
+        </select>
+      </label>
+      <label class="field">
+        Value (% or ₹ saving)
+        <input type="number" name="value" min="0.01" step="0.01" placeholder="10" required>
+      </label>
+    </div>
+
+    <div class="form-grid">
+      <label class="field">
+        Product A (blank = whole bill for % / flat)
+        <select name="product_id">
+          <option value="">All items / Whole bill</option>
+          {% for p in products %}
+            <option value="{{ p.id }}">{{ p.name }} (Cost {{ p.cost|inr }}, Price {{ p.price|inr }})</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label class="field">
+        Combo qty A
+        <input type="number" name="combo_qty_a" min="1" step="1" value="1">
+      </label>
+      <label class="field">
+        Combo Product B (optional)
+        <select name="combo_product_id">
+          <option value="">None (single-item bundle)</option>
+          {% for p in products %}
+            <option value="{{ p.id }}">{{ p.name }} ({{ p.price|inr }})</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label class="field">
+        Combo qty B
+        <input type="number" name="combo_qty_b" min="1" step="1" value="1">
+      </label>
+    </div>
+
+    <div class="form-grid">
+      <label class="field">
+        Festival tag (optional)
+        <select name="festival_key">
+          <option value="">General / Any</option>
+          {% for fk in fest_keys %}
+            <option value="{{ fk.theme_key }}">{{ fk.name }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label class="field">
+        Start date
+        <input type="date" name="start_date" value="{{ today_iso }}" required>
+      </label>
+      <label class="field">
+        End date
+        <input type="date" name="end_date" value="{{ today_iso }}" required>
+      </label>
+    </div>
+
+    <label style="display:inline-flex; align-items:center; gap:8px; font-weight:600; cursor:pointer;">
+      <input type="checkbox" name="star_only" value="1" style="width:18px; height:18px;">
+      Star customers only (enforced server-side when saving the bill)
+    </label>
+
+    <div>
+      <button type="submit">Create offer</button>
+    </div>
+  </form>
+</div>
+
+<div class="card">
+  <h2 style="margin-top:0;">All offers ({{ offers|length }})</h2>
+  {% if offers %}
+  <div class="table-wrap">
+    <table class="responsive">
+      <thead>
+        <tr>
+          <th>Offer</th>
+          <th>Discount</th>
+          <th>Applies to</th>
+          <th>Dates</th>
+          <th>Status</th>
+          <th>Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for o in offers %}
+        <tr class="{{ 'row-voided' if not o.is_active }}">
+          <td data-label="Offer" class="full-row">
+            <strong>{{ o.name }}</strong>
+            {% if o.star_only %}<span class="badge badge-star-only">Gold · Star Only</span>{% endif %}
+            {% if o.below_cost_warning %}
+              <div class="loss" style="font-size:0.8rem; margin-top:3px;">&#9888; {{ o.below_cost_warning }}</div>
+            {% endif %}
+          </td>
+          <td data-label="Discount">
+            {% if o.offer_type == 'percent' %}
+              {{ "%.2f"|format(o.value) }}% off
+            {% elif o.offer_type == 'flat' %}
+              {{ o.value|inr }} off
+            {% else %}
+              Combo: {{ o.value|inr }} off/bundle
+            {% endif %}
+          </td>
+          <td data-label="Applies to">
+            {% if o.offer_type == 'combo' %}
+              {{ o.combo_qty_a }}&times; {{ o.product_name or 'Item' }}
+              {% if o.combo_product_name %}+ {{ o.combo_qty_b }}&times; {{ o.combo_product_name }}{% endif %}
+            {% else %}
+              {{ o.product_name or 'Whole bill' }}
+            {% endif %}
+          </td>
+          <td data-label="Dates" style="white-space:nowrap;">{{ o.start_date }} &rarr; {{ o.end_date }}</td>
+          <td data-label="Status">
+            {% if not o.is_active %}
+              <span class="badge">Paused</span>
+            {% elif o.end_date < today_iso %}
+              <span class="badge">Ended</span>
+            {% elif o.start_date > today_iso %}
+              <span class="badge badge-lunar">Upcoming</span>
+            {% else %}
+              <span class="badge ok">Active</span>
+            {% endif %}
+          </td>
+          <td data-label="Actions">
+            <div class="actions">
+              <form method="post" style="margin:0;">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <input type="hidden" name="action" value="toggle">
+                <input type="hidden" name="oid" value="{{ o.id }}">
+                <button type="submit" class="btn-secondary btn-sm btn-touch">{{ 'Pause' if o.is_active else 'Enable' }}</button>
+              </form>
+              <form method="post" style="margin:0;" data-confirm="Delete offer {{ o.name }}? Past bills will stay unchanged.">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <input type="hidden" name="action" value="delete">
+                <input type="hidden" name="oid" value="{{ o.id }}">
+                <button type="submit" class="btn-danger btn-sm btn-touch">Delete</button>
+              </form>
+            </div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="empty">No offers created yet. Add one above or load the 3-festival demo set with <code>python seed.py --with-festivals</code>.</div>
+  {% endif %}
+</div>
+{% endblock %}

@@ -1,19 +1,25 @@
 from contextlib import contextmanager
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from functools import wraps
+import hashlib
 import hmac
+import json
+import logging
 import os
+import re
 import secrets
 import sqlite3
 import time
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from flask import (
     Flask,
+    Response,
     abort,
     flash,
     g,
+    jsonify,
     redirect,
     render_template,
     request,
@@ -22,16 +28,80 @@ from flask import (
 )
 from werkzeug.security import check_password_hash, generate_password_hash
 
+from charts import (
+    build_daily_line_chart,
+    build_monthly_bar_chart,
+    build_product_bar_chart,
+)
+from festivals import (
+    DEFAULT_FESTIVAL_DATES,
+    FESTIVAL_META,
+    is_solemn_day,
+    resolve_active_theme,
+)
+import mailer
+from offers_engine import check_offer_below_cost, compute_auto_offers
+import payments
+
+ORDER_STATUS_TRANSITIONS = {
+    "new": ("preparing", "ready", "cancelled"),
+    "preparing": ("ready", "delivered", "cancelled"),
+    "ready": ("delivered", "cancelled"),
+    "delivered": (),
+    "cancelled": (),
+}
+ORDER_STATUS_LABELS = {
+    "new": "New",
+    "preparing": "Preparing",
+    "ready": "Ready",
+    "delivered": "Delivered",
+    "cancelled": "Cancelled",
+}
+FULFILLMENT_LABELS = {
+    "in_store": "In-store",
+    "pickup": "Pickup",
+    "delivery": "Delivery",
+}
+PAYMENT_STATUS_LABELS = {
+    "unpaid": "Unpaid",
+    "paid": "Paid",
+    "cash_on_pickup": "Cash on pickup",
+    "refunded": "Refunded",
+}
+
 PENNY = Decimal("0.01")
 ZERO = Decimal("0.00")
 HUNDRED = Decimal("100")
+
+
+class OutOfStockError(Exception):
+    """Raised inside a checkout transaction when atomic stock deduction fails."""
+
+    def __init__(self, product_name: str, available: int):
+        super().__init__(f"{product_name} has only {available} left in stock.")
+        self.product_name = product_name
+        self.available = available
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     username TEXT UNIQUE COLLATE NOCASE NOT NULL,
     password_hash TEXT NOT NULL,
-    created_at TEXT NOT NULL
+    role TEXT NOT NULL DEFAULT 'owner' CHECK (role IN ('owner', 'customer')),
+    email TEXT COLLATE NOCASE,
+    customer_id INTEGER,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE SET NULL
+);
+
+CREATE TABLE IF NOT EXISTS password_resets (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    token_hash TEXT UNIQUE NOT NULL,
+    expires_at TEXT NOT NULL,
+    used_at TEXT,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 );
 
 CREATE TABLE IF NOT EXISTS products (
@@ -39,12 +109,74 @@ CREATE TABLE IF NOT EXISTS products (
     name TEXT UNIQUE COLLATE NOCASE NOT NULL,
     cost REAL NOT NULL CHECK (cost >= 0),
     price REAL NOT NULL CHECK (price >= 0),
-    stock INTEGER NOT NULL CHECK (stock >= 0)
+    stock INTEGER NOT NULL CHECK (stock >= 0),
+    dietary_type TEXT NOT NULL DEFAULT 'standard' CHECK (dietary_type IN ('standard', 'eggless', 'egg')),
+    festival_key TEXT,
+    available_from TEXT,
+    available_to TEXT
+);
+
+CREATE TABLE IF NOT EXISTS customers (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    phone TEXT,
+    email TEXT COLLATE NOCASE,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS settings (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    category_window_days INTEGER NOT NULL DEFAULT 90 CHECK (category_window_days >= 1 AND category_window_days <= 365),
+    star_min_orders INTEGER NOT NULL DEFAULT 10 CHECK (star_min_orders >= 1),
+    star_min_spend REAL NOT NULL DEFAULT 5000.0 CHECK (star_min_spend >= 0),
+    regular_min_orders INTEGER NOT NULL DEFAULT 4 CHECK (regular_min_orders >= 1),
+    bulk_min_items INTEGER NOT NULL DEFAULT 25 CHECK (bulk_min_items >= 1),
+    theme_mode TEXT NOT NULL DEFAULT 'auto',
+    animations_enabled INTEGER NOT NULL DEFAULT 1 CHECK (animations_enabled IN (0, 1)),
+    allow_offer_stacking INTEGER NOT NULL DEFAULT 0 CHECK (allow_offer_stacking IN (0, 1)),
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS festival_dates (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    theme_key TEXT NOT NULL,
+    year INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    religion TEXT NOT NULL DEFAULT 'Hindu',
+    start_date TEXT NOT NULL,
+    end_date TEXT NOT NULL,
+    may_shift_lunar INTEGER NOT NULL DEFAULT 0 CHECK (may_shift_lunar IN (0, 1)),
+    is_solemn INTEGER NOT NULL DEFAULT 0 CHECK (is_solemn IN (0, 1)),
+    is_enabled INTEGER NOT NULL DEFAULT 1 CHECK (is_enabled IN (0, 1)),
+    special_suggestion TEXT,
+    special_dietary TEXT NOT NULL DEFAULT 'standard',
+    UNIQUE(theme_key, year)
+);
+
+CREATE TABLE IF NOT EXISTS offers (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    offer_type TEXT NOT NULL CHECK (offer_type IN ('percent', 'flat', 'combo')),
+    value REAL NOT NULL CHECK (value >= 0),
+    product_id INTEGER,
+    combo_product_id INTEGER,
+    combo_qty_a INTEGER NOT NULL DEFAULT 1 CHECK (combo_qty_a >= 1),
+    combo_qty_b INTEGER NOT NULL DEFAULT 1 CHECK (combo_qty_b >= 1),
+    festival_key TEXT,
+    star_only INTEGER NOT NULL DEFAULT 0 CHECK (star_only IN (0, 1)),
+    start_date TEXT NOT NULL,
+    end_date TEXT NOT NULL,
+    is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE,
+    FOREIGN KEY (combo_product_id) REFERENCES products(id) ON DELETE CASCADE
 );
 
 CREATE TABLE IF NOT EXISTS bills (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     day TEXT NOT NULL,
+    customer_id INTEGER,
+    customer_name TEXT,
     subtotal REAL NOT NULL CHECK (subtotal >= 0),
     discount_type TEXT NOT NULL CHECK (discount_type IN ('percent', 'flat')),
     discount_value REAL NOT NULL CHECK (discount_value >= 0),
@@ -57,7 +189,21 @@ CREATE TABLE IF NOT EXISTS bills (
     status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'voided')),
     voided_at TEXT,
     void_reason TEXT,
-    created_at TEXT NOT NULL
+    order_source TEXT NOT NULL DEFAULT 'in_store' CHECK (order_source IN ('in_store', 'online')),
+    fulfillment_type TEXT NOT NULL DEFAULT 'in_store' CHECK (fulfillment_type IN ('in_store', 'pickup', 'delivery')),
+    order_status TEXT NOT NULL DEFAULT 'delivered' CHECK (order_status IN ('new', 'preparing', 'ready', 'delivered', 'cancelled')),
+    payment_method TEXT NOT NULL DEFAULT 'cash' CHECK (payment_method IN ('cash', 'razorpay', 'cash_on_pickup')),
+    payment_status TEXT NOT NULL DEFAULT 'paid' CHECK (payment_status IN ('unpaid', 'paid', 'cash_on_pickup', 'refunded')),
+    delivery_address TEXT,
+    delivery_phone TEXT,
+    order_notes TEXT,
+    razorpay_order_id TEXT,
+    razorpay_payment_id TEXT,
+    paid_at TEXT,
+    emailed_at TEXT,
+    email_error TEXT,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE SET NULL
 );
 
 CREATE TABLE IF NOT EXISTS bill_items (
@@ -92,7 +238,95 @@ CREATE TABLE IF NOT EXISTS waste (
 CREATE INDEX IF NOT EXISTS idx_bills_day ON bills(day);
 CREATE INDEX IF NOT EXISTS idx_bill_items_bill_id ON bill_items(bill_id);
 CREATE INDEX IF NOT EXISTS idx_waste_day ON waste(day);
+CREATE INDEX IF NOT EXISTS idx_password_resets_user_id ON password_resets(user_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_customers_phone_unique
+    ON customers(phone) WHERE phone IS NOT NULL AND phone <> '';
 """
+
+
+def parse_phone(raw: str | None) -> tuple[str | None, bool]:
+    """Normalize phone number digits; return (normalized_or_none, is_valid)."""
+    if raw is None:
+        return None, True
+    text = raw.strip()
+    if not text:
+        return None, True
+    if not re.fullmatch(r"[+\d\s\-()]+", text):
+        return None, False
+    digits = re.sub(r"\D", "", text)
+    if len(digits) == 12 and digits.startswith("91"):
+        digits = digits[2:]
+    if not (7 <= len(digits) <= 15):
+        return None, False
+    return digits, True
+
+
+def classify_customer(orders: int, spent: Decimal, settings: dict) -> dict:
+    """Compute loyalty category, accessible badge, and progress toward next level."""
+    window_days = int(settings["category_window_days"])
+    star_orders = int(settings["star_min_orders"])
+    star_spend = to_money(settings["star_min_spend"])
+    reg_orders = int(settings["regular_min_orders"])
+    spent_dec = to_money(spent or ZERO)
+
+    if orders >= star_orders or spent_dec >= star_spend:
+        return {
+            "category": "Star",
+            "badge": "Gold",
+            "badge_label": "Gold · Star",
+            "badge_class": "badge-gold",
+            "orders_pct": 100,
+            "spend_pct": 100,
+            "progress_text": f"Top level reached (Star — last {window_days} days)",
+            "orders_to_next": 0,
+            "spend_to_next": ZERO,
+            "next_level": None,
+        }
+
+    spend_pct = (
+        min(100, int(round(float(spent_dec * HUNDRED / star_spend))))
+        if star_spend > ZERO
+        else 100
+    )
+
+    if orders >= reg_orders:
+        orders_left = max(0, star_orders - orders)
+        spend_left = max(ZERO, to_money(star_spend - spent_dec))
+        orders_pct = min(100, int(round(orders * 100 / star_orders))) if star_orders > 0 else 100
+        return {
+            "category": "Regular",
+            "badge": "Silver",
+            "badge_label": "Silver · Regular",
+            "badge_class": "badge-silver",
+            "orders_pct": orders_pct,
+            "spend_pct": spend_pct,
+            "progress_text": (
+                f"{orders_left} more order{'s' if orders_left != 1 else ''} "
+                f"or {format_inr(spend_left)} more spent to reach Star (Gold)"
+            ),
+            "orders_to_next": orders_left,
+            "spend_to_next": spend_left,
+            "next_level": "Star",
+        }
+
+    reg_left = max(0, reg_orders - orders)
+    star_spend_left = max(ZERO, to_money(star_spend - spent_dec))
+    orders_pct = min(100, int(round(orders * 100 / reg_orders))) if reg_orders > 0 else 100
+    return {
+        "category": "Normal",
+        "badge": "Bronze",
+        "badge_label": "Bronze · Normal",
+        "badge_class": "badge-bronze",
+        "orders_pct": orders_pct,
+        "spend_pct": spend_pct,
+        "progress_text": (
+            f"{reg_left} more order{'s' if reg_left != 1 else ''} to reach Regular (Silver), "
+            f"or spend {format_inr(star_spend_left)} to reach Star (Gold)"
+        ),
+        "orders_to_next": reg_left,
+        "spend_to_next": star_spend_left,
+        "next_level": "Regular",
+    }
 
 
 def to_money(value) -> Decimal:
@@ -160,12 +394,161 @@ def parse_iso_day(raw: str | None) -> tuple[str, bool]:
     return parsed.isoformat(), True
 
 
-def safe_next_url(target: str | None) -> str:
-    if not target:
-        return url_for("billing")
+def build_plain_text_receipt(bill, items, bakery_name: str, bakery_caption: str) -> str:
+    """Build a customer-safe plain-text receipt (never includes cost or profit)."""
+    lines = [
+        bakery_name,
+        bakery_caption,
+        "-" * 36,
+        f"Bill / Order #: {bill['id']}",
+        f"Date: {bill['day']}  Time: {bill['created_at'][11:16]}",
+        f"Customer: {bill['customer_name'] or 'Customer'}",
+        f"Fulfillment: {FULFILLMENT_LABELS.get(bill['fulfillment_type'], bill['fulfillment_type'])}",
+        f"Order Status: {ORDER_STATUS_LABELS.get(bill['order_status'], bill['order_status'])}",
+        f"Payment: {PAYMENT_STATUS_LABELS.get(bill['payment_status'], bill['payment_status'])}",
+    ]
+    if bill["delivery_address"]:
+        lines.append(f"Delivery Address: {bill['delivery_address']}")
+    if bill["razorpay_payment_id"]:
+        lines.append(f"Payment Ref: {bill['razorpay_payment_id']}")
+    lines.append("-" * 36)
+    for item in items:
+        lines.append(
+            f"{item['product_name']} x {item['qty']} @ {format_inr(item['unit_price'])} = {format_inr(item['line_subtotal'])}"
+        )
+        if item["offer_name"]:
+            lines.append(
+                f"  Offer: {item['offer_name']} (-{format_inr(item['offer_saving'])})"
+            )
+    lines.append("-" * 36)
+    lines.append(f"Subtotal: {format_inr(bill['subtotal'])}")
+    if bill["offer_saving"] and float(bill["offer_saving"]) > 0:
+        lines.append(f"Offer Saving: -{format_inr(bill['offer_saving'])}")
+    if float(bill["discount_amount"]) > 0:
+        lines.append(f"Discount: -{format_inr(bill['discount_amount'])}")
+    lines.append(f"Tax / GST ({float(bill['tax_percent']):.2f}%): {format_inr(bill['tax_amount'])}")
+    lines.append(f"GRAND TOTAL: {format_inr(bill['total'])}")
+    lines.append("")
+    lines.append(f"Thank you for ordering from {bakery_name}!")
+    return "\n".join(lines)
+
+
+def build_whatsapp_share_url(bill, items, bakery_name: str, phone: str | None) -> str | None:
+    """Return a pre-filled wa.me share URL with zero cost/profit details."""
+    digits, ok = parse_phone(phone)
+    if not digits or not ok:
+        return None
+    wa_digits = f"91{digits}" if len(digits) == 10 else digits
+    item_lines = [
+        f"• {i['product_name']} × {i['qty']} = {format_inr(i['line_subtotal'])}"
+        for i in items
+    ]
+    summary = (
+        f"*{bakery_name}* — Order #{bill['id']} ({bill['day']})\n"
+        f"Status: {ORDER_STATUS_LABELS.get(bill['order_status'], bill['order_status'])}\n"
+        f"Payment: {PAYMENT_STATUS_LABELS.get(bill['payment_status'], bill['payment_status'])}\n\n"
+        + "\n".join(item_lines)
+        + f"\n\nSubtotal: {format_inr(bill['subtotal'])}"
+    )
+    if bill["offer_saving"] and float(bill["offer_saving"]) > 0:
+        summary += f"\nOffer Saving: −{format_inr(bill['offer_saving'])}"
+    if float(bill["discount_amount"]) > 0:
+        summary += f"\nDiscount: −{format_inr(bill['discount_amount'])}"
+    summary += (
+        f"\nGST ({float(bill['tax_percent']):.2f}%): {format_inr(bill['tax_amount'])}"
+        f"\n*Grand Total: {format_inr(bill['total'])}*"
+        f"\n\nThank you for visiting {bakery_name}!"
+    )
+    return f"https://wa.me/{wa_digits}?text={quote(summary, safe='')}"
+
+
+def parse_email(raw: str | None) -> tuple[str | None, bool]:
+    """Normalize email address; return (lowercase_or_none, is_valid)."""
+    if raw is None:
+        return None, True
+    text = raw.strip().lower()
+    if not text:
+        return None, True
+    if len(text) > 254 or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", text):
+        return None, False
+    return text, True
+
+
+def hash_reset_token(token: str) -> str:
+    """Return SHA-256 hex digest of a high-entropy password reset token."""
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+AUTH_LOOP_PREFIXES = (
+    "/login",
+    "/customer/login",
+    "/customer/register",
+    "/logout",
+    "/setup",
+    "/forgot-password",
+    "/customer/forgot-password",
+    "/reset-password",
+    "/customer/reset-password",
+)
+
+OWNER_ONLY_PREFIXES = (
+    "/bills",
+    "/admin",
+    "/customers",
+    "/products",
+    "/offers",
+    "/star-events",
+    "/festivals",
+    "/reports",
+    "/settings",
+    "/waste",
+)
+
+CUSTOMER_ONLY_PREFIXES = (
+    "/checkout",
+    "/my-orders",
+    "/customer/account",
+    "/cart/add",
+    "/cart/update",
+    "/cart/remove",
+    "/cart/clear",
+)
+
+
+def is_safe_internal_path(target: str | None) -> bool:
+    """Return True only for clean, relative internal app paths."""
+    if not target or not isinstance(target, str):
+        return False
+    # Reject control chars, whitespace injection, and backslashes (/\evil.com)
+    if "\\" in target or any(ord(ch) < 32 or ord(ch) == 127 for ch in target):
+        return False
+    if not target.startswith("/") or target.startswith("//"):
+        return False
     parts = urlsplit(target)
-    if parts.scheme or parts.netloc or not target.startswith("/") or target.startswith("//"):
-        return url_for("billing")
+    if parts.scheme or parts.netloc:
+        return False
+    return True
+
+
+def is_owner_only_path(target: str) -> bool:
+    path = urlsplit(target).path
+    if path == "/":
+        return True
+    return any(path == p or path.startswith(p + "/") for p in OWNER_ONLY_PREFIXES)
+
+
+def is_customer_only_path(target: str) -> bool:
+    path = urlsplit(target).path
+    return any(path == p or path.startswith(p + "/") for p in CUSTOMER_ONLY_PREFIXES)
+
+
+def safe_next_url(target: str | None, fallback: str | None = None) -> str:
+    default_url = fallback if fallback is not None else url_for("billing")
+    if not is_safe_internal_path(target):
+        return default_url
+    path = urlsplit(target).path
+    if any(path == p or path.startswith(p + "/") for p in AUTH_LOOP_PREFIXES):
+        return default_url
     return target
 
 
@@ -174,6 +557,8 @@ def calculate_bill(
     discount_type: str,
     discount_value: Decimal,
     tax_percent: Decimal,
+    item_offer_savings: dict[int, Decimal] | None = None,
+    item_offer_names: dict[int, list[str]] | None = None,
 ) -> dict:
     """Compute exact bill totals and per-item allocations in paise."""
     if discount_type not in ("percent", "flat"):
@@ -185,56 +570,73 @@ def calculate_bill(
     if tax_percent < ZERO or tax_percent > HUNDRED:
         raise ValueError("Tax must be between 0% and 100%.")
 
+    offer_savings_map = item_offer_savings or {}
+    offer_names_map = item_offer_names or {}
+
     raw_items = []
     subtotal = ZERO
+    total_offer_saving = ZERO
     for product, qty in picked:
         if qty <= 0:
             raise ValueError("Item quantity must be greater than zero.")
+        pid = int(product["id"])
         unit_price = to_money(product["price"])
         unit_cost = to_money(product["cost"])
         line_subtotal = to_money(unit_price * qty)
         line_cost = to_money(unit_cost * qty)
+        line_offer = min(line_subtotal, max(ZERO, to_money(offer_savings_map.get(pid, ZERO))))
+        after_offer = to_money(line_subtotal - line_offer)
         subtotal += line_subtotal
+        total_offer_saving += line_offer
+        names = offer_names_map.get(pid, [])
         raw_items.append(
             {
-                "product_id": product["id"],
+                "product_id": pid,
                 "product_name": product["name"],
                 "qty": qty,
                 "unit_cost": unit_cost,
                 "unit_price": unit_price,
                 "line_subtotal": line_subtotal,
+                "line_offer_saving": line_offer,
+                "offer_name": ", ".join(names) if names else None,
+                "line_after_offer": after_offer,
                 "line_cost": line_cost,
             }
         )
 
     subtotal = to_money(subtotal)
+    total_offer_saving = to_money(total_offer_saving)
+    after_offers_total = to_money(subtotal - total_offer_saving)
+
     if discount_type == "percent":
         if discount_value > HUNDRED:
             raise ValueError("Percentage discount must be between 0% and 100%.")
-        discount_amount = to_money(subtotal * discount_value / HUNDRED)
+        discount_amount = to_money(after_offers_total * discount_value / HUNDRED)
     else:
-        if discount_value > subtotal:
+        if discount_value > after_offers_total:
             raise ValueError(
-                f"Flat discount cannot exceed the subtotal ({format_inr(subtotal)})."
+                f"Flat discount cannot exceed the amount after offers ({format_inr(after_offers_total)})."
             )
         discount_amount = to_money(discount_value)
 
-    taxable_amount = to_money(subtotal - discount_amount)
+    taxable_amount = to_money(after_offers_total - discount_amount)
     tax_amount = to_money(taxable_amount * tax_percent / HUNDRED)
     total = to_money(taxable_amount + tax_amount)
 
-    # Share discount and tax using running totals, so rounding never goes negative.
+    # Share manual discount and tax using running totals on post-offer amounts.
     items = []
-    cum_subtotal = cum_discount = cum_sales = cum_tax = ZERO
+    cum_base = cum_discount = cum_sales = cum_tax = ZERO
 
     for item in raw_items:
-        cum_subtotal += item["line_subtotal"]
+        cum_base += item["line_after_offer"]
         new_discount = (
-            to_money(discount_amount * cum_subtotal / subtotal) if subtotal > ZERO else ZERO
+            to_money(discount_amount * cum_base / after_offers_total)
+            if after_offers_total > ZERO
+            else ZERO
         )
         line_discount = new_discount - cum_discount
         cum_discount = new_discount
-        line_sales = item["line_subtotal"] - line_discount
+        line_sales = item["line_after_offer"] - line_discount
         cum_sales += line_sales
         new_tax = (
             to_money(tax_amount * cum_sales / taxable_amount) if taxable_amount > ZERO else ZERO
@@ -253,6 +655,7 @@ def calculate_bill(
 
     return {
         "subtotal": subtotal,
+        "offer_saving": total_offer_saving,
         "discount_type": discount_type,
         "discount_value": to_money(discount_value),
         "discount_amount": discount_amount,
@@ -287,10 +690,46 @@ def create_app() -> Flask:
     application.config["LOGIN_ATTEMPTS"] = {}
     application.config["LOGIN_MAX_ATTEMPTS"] = 5
     application.config["LOGIN_LOCKOUT_SECONDS"] = 300
+    idle_raw = parse_non_negative_int(os.environ.get("SESSION_IDLE_MINUTES", "60"))
+    application.config["SESSION_TIMEOUT_SECONDS"] = max(60, (idle_raw or 60) * 60)
+    application.config["RESET_TOKEN_MINUTES"] = 30
+    application.config["ALLOW_DEV_RESET_LOG"] = (
+        os.environ.get("ALLOW_DEV_RESET_LOG") == "1"
+    )
+    tax_env = parse_non_negative_decimal(os.environ.get("ONLINE_TAX_PERCENT", "5"))
+    if tax_env is None or tax_env > HUNDRED:
+        tax_env = Decimal("5.00")
+    application.config["ONLINE_TAX_PERCENT"] = tax_env
 
     application.jinja_env.filters["inr"] = format_inr
 
     def ensure_schema_upgrades(con: sqlite3.Connection) -> None:
+        user_cols = {r[1] for r in con.execute("PRAGMA table_info(users)").fetchall()}
+        if "role" not in user_cols:
+            con.execute(
+                "ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'owner' "
+                "CHECK (role IN ('owner', 'customer'))"
+            )
+        if "email" not in user_cols:
+            con.execute("ALTER TABLE users ADD COLUMN email TEXT COLLATE NOCASE")
+        if "customer_id" not in user_cols:
+            con.execute(
+                "ALTER TABLE users ADD COLUMN customer_id INTEGER "
+                "REFERENCES customers(id) ON DELETE SET NULL"
+            )
+        con.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_unique "
+            "ON users(email) WHERE email IS NOT NULL AND email <> ''"
+        )
+        con.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_customer_id_unique "
+            "ON users(customer_id) WHERE customer_id IS NOT NULL"
+        )
+
+        cust_cols = {r[1] for r in con.execute("PRAGMA table_info(customers)").fetchall()}
+        if "email" not in cust_cols:
+            con.execute("ALTER TABLE customers ADD COLUMN email TEXT COLLATE NOCASE")
+
         bill_cols = {r[1] for r in con.execute("PRAGMA table_info(bills)").fetchall()}
         if "idempotency_key" not in bill_cols:
             con.execute("ALTER TABLE bills ADD COLUMN idempotency_key TEXT")
@@ -306,6 +745,177 @@ def create_app() -> Flask:
             con.execute("ALTER TABLE bills ADD COLUMN voided_at TEXT")
         if "void_reason" not in bill_cols:
             con.execute("ALTER TABLE bills ADD COLUMN void_reason TEXT")
+        if "customer_id" not in bill_cols:
+            con.execute(
+                "ALTER TABLE bills ADD COLUMN customer_id INTEGER "
+                "REFERENCES customers(id) ON DELETE SET NULL"
+            )
+        if "customer_name" not in bill_cols:
+            con.execute("ALTER TABLE bills ADD COLUMN customer_name TEXT")
+        if "offer_saving" not in bill_cols:
+            con.execute("ALTER TABLE bills ADD COLUMN offer_saving REAL NOT NULL DEFAULT 0")
+        if "applied_offers_json" not in bill_cols:
+            con.execute("ALTER TABLE bills ADD COLUMN applied_offers_json TEXT")
+        if "order_source" not in bill_cols:
+            con.execute(
+                "ALTER TABLE bills ADD COLUMN order_source TEXT NOT NULL DEFAULT 'in_store' "
+                "CHECK (order_source IN ('in_store', 'online'))"
+            )
+        if "fulfillment_type" not in bill_cols:
+            con.execute(
+                "ALTER TABLE bills ADD COLUMN fulfillment_type TEXT NOT NULL DEFAULT 'in_store' "
+                "CHECK (fulfillment_type IN ('in_store', 'pickup', 'delivery'))"
+            )
+        if "order_status" not in bill_cols:
+            con.execute(
+                "ALTER TABLE bills ADD COLUMN order_status TEXT NOT NULL DEFAULT 'delivered' "
+                "CHECK (order_status IN ('new', 'preparing', 'ready', 'delivered', 'cancelled'))"
+            )
+            con.execute(
+                "UPDATE bills SET order_status = 'cancelled' WHERE status = 'voided'"
+            )
+        if "payment_method" not in bill_cols:
+            con.execute(
+                "ALTER TABLE bills ADD COLUMN payment_method TEXT NOT NULL DEFAULT 'cash' "
+                "CHECK (payment_method IN ('cash', 'razorpay', 'cash_on_pickup'))"
+            )
+        if "payment_status" not in bill_cols:
+            con.execute(
+                "ALTER TABLE bills ADD COLUMN payment_status TEXT NOT NULL DEFAULT 'paid' "
+                "CHECK (payment_status IN ('unpaid', 'paid', 'cash_on_pickup', 'refunded'))"
+            )
+        if "delivery_address" not in bill_cols:
+            con.execute("ALTER TABLE bills ADD COLUMN delivery_address TEXT")
+        if "delivery_phone" not in bill_cols:
+            con.execute("ALTER TABLE bills ADD COLUMN delivery_phone TEXT")
+        if "order_notes" not in bill_cols:
+            con.execute("ALTER TABLE bills ADD COLUMN order_notes TEXT")
+        if "razorpay_order_id" not in bill_cols:
+            con.execute("ALTER TABLE bills ADD COLUMN razorpay_order_id TEXT")
+        if "razorpay_payment_id" not in bill_cols:
+            con.execute("ALTER TABLE bills ADD COLUMN razorpay_payment_id TEXT")
+        if "paid_at" not in bill_cols:
+            con.execute("ALTER TABLE bills ADD COLUMN paid_at TEXT")
+        if "emailed_at" not in bill_cols:
+            con.execute("ALTER TABLE bills ADD COLUMN emailed_at TEXT")
+        if "email_error" not in bill_cols:
+            con.execute("ALTER TABLE bills ADD COLUMN email_error TEXT")
+        con.execute(
+            "CREATE INDEX IF NOT EXISTS idx_bills_customer_id ON bills(customer_id)"
+        )
+        con.execute(
+            "CREATE INDEX IF NOT EXISTS idx_bills_order_source_status "
+            "ON bills(order_source, order_status)"
+        )
+
+        bi_cols = {r[1] for r in con.execute("PRAGMA table_info(bill_items)").fetchall()}
+        if "offer_name" not in bi_cols:
+            con.execute("ALTER TABLE bill_items ADD COLUMN offer_name TEXT")
+        if "offer_saving" not in bi_cols:
+            con.execute("ALTER TABLE bill_items ADD COLUMN offer_saving REAL NOT NULL DEFAULT 0")
+
+        prod_cols = {r[1] for r in con.execute("PRAGMA table_info(products)").fetchall()}
+        if "dietary_type" not in prod_cols:
+            con.execute(
+                "ALTER TABLE products ADD COLUMN dietary_type TEXT NOT NULL DEFAULT 'standard' "
+                "CHECK (dietary_type IN ('standard', 'eggless', 'egg'))"
+            )
+        if "festival_key" not in prod_cols:
+            con.execute("ALTER TABLE products ADD COLUMN festival_key TEXT")
+        if "available_from" not in prod_cols:
+            con.execute("ALTER TABLE products ADD COLUMN available_from TEXT")
+        if "available_to" not in prod_cols:
+            con.execute("ALTER TABLE products ADD COLUMN available_to TEXT")
+
+        con.execute(
+            "INSERT OR IGNORE INTO settings(id, updated_at) VALUES(1, ?)",
+            (datetime.now().isoformat(timespec="seconds"),),
+        )
+        setting_cols = {r[1] for r in con.execute("PRAGMA table_info(settings)").fetchall()}
+        if "theme_mode" not in setting_cols:
+            con.execute("ALTER TABLE settings ADD COLUMN theme_mode TEXT NOT NULL DEFAULT 'auto'")
+        if "animations_enabled" not in setting_cols:
+            con.execute(
+                "ALTER TABLE settings ADD COLUMN animations_enabled INTEGER NOT NULL DEFAULT 1 "
+                "CHECK (animations_enabled IN (0, 1))"
+            )
+        if "allow_offer_stacking" not in setting_cols:
+            con.execute(
+                "ALTER TABLE settings ADD COLUMN allow_offer_stacking INTEGER NOT NULL DEFAULT 0 "
+                "CHECK (allow_offer_stacking IN (0, 1))"
+            )
+
+        fest_cols = {r[1] for r in con.execute("PRAGMA table_info(festival_dates)").fetchall()}
+        if "religion" not in fest_cols:
+            con.execute("ALTER TABLE festival_dates ADD COLUMN religion TEXT NOT NULL DEFAULT 'Hindu'")
+        if "may_shift_lunar" not in fest_cols:
+            con.execute("ALTER TABLE festival_dates ADD COLUMN may_shift_lunar INTEGER NOT NULL DEFAULT 0")
+        if "is_solemn" not in fest_cols:
+            con.execute("ALTER TABLE festival_dates ADD COLUMN is_solemn INTEGER NOT NULL DEFAULT 0")
+        if "is_enabled" not in fest_cols:
+            con.execute("ALTER TABLE festival_dates ADD COLUMN is_enabled INTEGER NOT NULL DEFAULT 1")
+        if "special_suggestion" not in fest_cols:
+            con.execute("ALTER TABLE festival_dates ADD COLUMN special_suggestion TEXT")
+        if "special_dietary" not in fest_cols:
+            con.execute("ALTER TABLE festival_dates ADD COLUMN special_dietary TEXT NOT NULL DEFAULT 'standard'")
+
+        for row in DEFAULT_FESTIVAL_DATES:
+            tkey, year, fname, rel, sdate, edate, lunar, solemn, enabled, sugg, diet = row
+            con.execute(
+                """INSERT INTO festival_dates(
+                       theme_key, year, name, religion, start_date, end_date,
+                       may_shift_lunar, is_solemn, is_enabled, special_suggestion, special_dietary
+                   ) VALUES(?,?,?,?,?,?,?,?,?,?,?)
+                   ON CONFLICT(theme_key, year) DO UPDATE SET
+                       religion = excluded.religion,
+                       may_shift_lunar = excluded.may_shift_lunar,
+                       is_solemn = excluded.is_solemn,
+                       special_suggestion = COALESCE(NULLIF(festival_dates.special_suggestion, ''), excluded.special_suggestion),
+                       special_dietary = CASE
+                           WHEN festival_dates.special_dietary IS NULL OR festival_dates.special_dietary = 'standard'
+                           THEN excluded.special_dietary ELSE festival_dates.special_dietary END""",
+                (tkey, year, fname, rel, sdate, edate, lunar, solemn, enabled, sugg, diet),
+            )
+
+    def get_settings(con: sqlite3.Connection) -> dict:
+        row = con.execute("SELECT * FROM settings WHERE id=1").fetchone()
+        return dict(row)
+
+    def get_window_bounds(settings: dict) -> tuple[str, str]:
+        window_days = int(settings["category_window_days"])
+        today = date.today()
+        start = today - timedelta(days=window_days - 1)
+        return start.isoformat(), today.isoformat()
+
+    def get_customer_summary(con: sqlite3.Connection, cid: int, settings: dict) -> dict | None:
+        cust = con.execute("SELECT * FROM customers WHERE id=?", (cid,)).fetchone()
+        if cust is None:
+            return None
+        start_day, end_day = get_window_bounds(settings)
+        stats = con.execute(
+            """SELECT COUNT(*) AS orders, COALESCE(SUM(total), 0) AS spent
+               FROM bills
+               WHERE customer_id = ? AND status = 'active' AND day >= ? AND day <= ?""",
+            (cid, start_day, end_day),
+        ).fetchone()
+        orders = int(stats["orders"])
+        spent = to_money(stats["spent"])
+        all_time = con.execute(
+            """SELECT COUNT(*) AS orders, COALESCE(SUM(total), 0) AS spent
+               FROM bills WHERE customer_id = ? AND status = 'active'""",
+            (cid,),
+        ).fetchone()
+        info = classify_customer(orders, spent, settings)
+        return {
+            **dict(cust),
+            "window_orders": orders,
+            "window_spent": spent,
+            "total_orders": int(all_time["orders"]),
+            "total_spent": to_money(all_time["spent"]),
+            "window_start": start_day,
+            "window_end": end_day,
+            **info,
+        }
 
     def get_db() -> sqlite3.Connection:
         con = getattr(g, "db", None)
@@ -340,23 +950,325 @@ def create_app() -> Flask:
     def seed_env_user(con: sqlite3.Connection) -> None:
         env_user = (os.environ.get("BAKERY_USERNAME") or "").strip()
         env_pass = os.environ.get("BAKERY_PASSWORD") or ""
+        env_email, email_ok = parse_email(os.environ.get("BAKERY_OWNER_EMAIL"))
+        if not email_ok:
+            env_email = None
         if not env_user or not env_pass:
             return
-        if con.execute("SELECT 1 FROM users LIMIT 1").fetchone():
+        if con.execute("SELECT 1 FROM users WHERE role = 'owner' LIMIT 1").fetchone():
             return
         with transaction(con):
             con.execute(
-                "INSERT OR IGNORE INTO users(username, password_hash, created_at) VALUES(?,?,?)",
+                "INSERT OR IGNORE INTO users(username, password_hash, role, email, created_at) "
+                "VALUES(?, ?, 'owner', ?, ?)",
                 (
                     env_user,
                     generate_password_hash(env_pass),
+                    env_email,
                     datetime.now().isoformat(timespec="seconds"),
                 ),
             )
 
-    def has_users(con: sqlite3.Connection) -> bool:
+    def has_owner(con: sqlite3.Connection) -> bool:
         seed_env_user(con)
-        return con.execute("SELECT 1 FROM users LIMIT 1").fetchone() is not None
+        return con.execute("SELECT 1 FROM users WHERE role = 'owner' LIMIT 1").fetchone() is not None
+
+    def has_users(con: sqlite3.Connection) -> bool:
+        return has_owner(con)
+
+    def clear_auth_session() -> None:
+        """Remove login keys while keeping guest cart and CSRF token intact."""
+        for key in ("user_id", "username", "role", "last_active_ts"):
+            session.pop(key, None)
+
+    def get_current_user_row(con: sqlite3.Connection):
+        user_id = session.get("user_id")
+        if not user_id:
+            return None
+        now_ts = time.time()
+        timeout = int(application.config["SESSION_TIMEOUT_SECONDS"])
+        last_active = session.get("last_active_ts")
+        if last_active is not None:
+            try:
+                if now_ts - float(last_active) > timeout:
+                    clear_auth_session()
+                    g.session_expired = True
+                    return None
+            except (TypeError, ValueError):
+                clear_auth_session()
+                g.session_expired = True
+                return None
+        row = con.execute(
+            "SELECT id, username, role, email, customer_id FROM users WHERE id=?",
+            (user_id,),
+        ).fetchone()
+        if row is None:
+            clear_auth_session()
+            g.session_expired = True
+            return None
+        if last_active is None or now_ts - float(last_active) >= 30:
+            session["last_active_ts"] = now_ts
+        return row
+
+    def get_cart_dict() -> dict[str, int]:
+        raw = session.get("cart")
+        if not isinstance(raw, dict):
+            return {}
+        clean: dict[str, int] = {}
+        for k, v in raw.items():
+            try:
+                pid = int(k)
+                qty = int(v)
+            except (TypeError, ValueError):
+                continue
+            if pid > 0 and 0 < qty <= 500:
+                clean[str(pid)] = qty
+        return clean
+
+    def set_cart_dict(cart: dict[str, int]) -> None:
+        session["cart"] = {str(k): int(v) for k, v in cart.items() if int(v) > 0}
+        session.modified = True
+
+    def cart_item_count() -> int:
+        return sum(get_cart_dict().values())
+
+    def build_cart_preview(con: sqlite3.Connection, is_star: bool) -> dict:
+        """Compute live server-side cart totals and active offers (never trusts client prices)."""
+        cart = get_cart_dict()
+        today_iso = date.today().isoformat()
+        settings = get_settings(con)
+        solemn = is_solemn_day(con, today_iso)
+        online_tax = application.config["ONLINE_TAX_PERCENT"]
+
+        if not cart:
+            return {
+                "lines": [],
+                "picked": [],
+                "item_count": 0,
+                "subtotal": ZERO,
+                "offer_saving": ZERO,
+                "taxable_amount": ZERO,
+                "tax_percent": online_tax,
+                "tax_amount": ZERO,
+                "total": ZERO,
+                "applied_offers": [],
+                "solemn": solemn,
+                "has_stock_issue": False,
+                "stock_issues": [],
+            }
+
+        pids = [int(k) for k in cart.keys()]
+        placeholders = ",".join("?" for _ in pids)
+        rows = con.execute(
+            f"SELECT id, name, cost, price, stock, dietary_type, festival_key, available_from, available_to "
+            f"FROM products WHERE id IN ({placeholders})",
+            pids,
+        ).fetchall()
+        by_id = {int(r["id"]): r for r in rows}
+
+        picked: list[tuple[sqlite3.Row, int]] = []
+        lines: list[dict] = []
+        stock_issues: list[str] = []
+
+        for pid_str, qty in cart.items():
+            pid = int(pid_str)
+            prod = by_id.get(pid)
+            if prod is None:
+                stock_issues.append("An item in your cart is no longer available. Please remove it.")
+                continue
+            avail = (not prod["available_from"] or prod["available_from"] <= today_iso) and (
+                not prod["available_to"] or prod["available_to"] >= today_iso
+            )
+            if not avail:
+                stock_issues.append(f"'{prod['name']}' is not currently available.")
+                continue
+            if prod["stock"] < qty:
+                stock_issues.append(
+                    f"'{prod['name']}' only has {prod['stock']} left in stock (you requested {qty})."
+                )
+            picked.append((prod, qty))
+            line_sub = to_money(Decimal(str(prod["price"])) * qty)
+            # NEVER include cost in lines passed to customer templates
+            lines.append(
+                {
+                    "product_id": pid,
+                    "name": prod["name"],
+                    "price": to_money(prod["price"]),
+                    "stock": int(prod["stock"]),
+                    "qty": qty,
+                    "dietary_type": prod["dietary_type"],
+                    "line_subtotal": line_sub,
+                    "over_stock": int(prod["stock"]) < qty,
+                    "offer_names": [],
+                    "offer_saving": ZERO,
+                }
+            )
+
+        if not picked:
+            return {
+                "lines": lines,
+                "picked": [],
+                "item_count": sum(l["qty"] for l in lines),
+                "subtotal": ZERO,
+                "offer_saving": ZERO,
+                "taxable_amount": ZERO,
+                "tax_percent": online_tax,
+                "tax_amount": ZERO,
+                "total": ZERO,
+                "applied_offers": [],
+                "solemn": solemn,
+                "has_stock_issue": True,
+                "stock_issues": stock_issues,
+            }
+
+        offer_res = compute_auto_offers(
+            con,
+            picked,
+            is_star,
+            today_iso,
+            bool(settings["allow_offer_stacking"]),
+        )
+        item_savings = offer_res["item_savings"]
+        item_names = offer_res["item_offer_names"]
+        calc = calculate_bill(
+            picked,
+            "percent",
+            ZERO,
+            online_tax,
+            item_offer_savings=item_savings,
+            item_offer_names=item_names,
+        )
+        for line in lines:
+            pid = line["product_id"]
+            if pid in item_savings:
+                line["offer_saving"] = to_money(item_savings[pid])
+            if pid in item_names:
+                line["offer_names"] = list(item_names[pid])
+
+        return {
+            "lines": lines,
+            "picked": picked,
+            "item_count": sum(l["qty"] for l in lines),
+            "subtotal": calc["subtotal"],
+            "offer_saving": calc["offer_saving"],
+            "taxable_amount": calc["taxable_amount"],
+            "tax_percent": online_tax,
+            "tax_amount": calc["tax_amount"],
+            "total": calc["total"],
+            "applied_offers": offer_res["applied"],
+            "solemn": solemn,
+            "has_stock_issue": bool(stock_issues),
+            "stock_issues": stock_issues,
+        }
+
+    def set_user_session(user_row) -> None:
+        guest_cart = get_cart_dict() if user_row["role"] == "customer" else {}
+        session.clear()
+        session["user_id"] = user_row["id"]
+        session["username"] = user_row["username"]
+        session["role"] = user_row["role"]
+        session["last_active_ts"] = time.time()
+        if guest_cart:
+            session["cart"] = guest_cart
+        get_csrf_token()
+
+    def resolve_post_login_url(user_row, raw_next: str | None) -> tuple[str, bool]:
+        """Return (destination_url, redirected_away_from_disallowed_role_path)."""
+        clean = safe_next_url(raw_next, fallback="")
+        if user_row["role"] == "owner":
+            if clean and not is_customer_only_path(clean):
+                return clean, False
+            return url_for("billing"), bool(clean and is_customer_only_path(clean))
+        if clean and not is_owner_only_path(clean):
+            return clean, False
+        return url_for("shop"), bool(clean and is_owner_only_path(clean))
+
+    def redirect_to_login(next_path: str):
+        if getattr(g, "session_expired", False):
+            flash("Your session expired. Please sign in again.", "info")
+        clean_next = safe_next_url(next_path, fallback="")
+        if clean_next:
+            return redirect(url_for("login", next=clean_next))
+        return redirect(url_for("login"))
+
+    def check_rate_limit(scope: str, identifier: str) -> tuple[bool, list[float], tuple[str, str, str]]:
+        attempts_store = application.config["LOGIN_ATTEMPTS"]
+        max_attempts = application.config["LOGIN_MAX_ATTEMPTS"]
+        lockout = application.config["LOGIN_LOCKOUT_SECONDS"]
+        key = (scope, request.remote_addr or "local", identifier.lower())
+        now_ts = time.monotonic()
+        recent = [ts for ts in attempts_store.get(key, []) if now_ts - ts < lockout]
+        if len(recent) >= max_attempts:
+            attempts_store[key] = recent
+            return False, recent, key
+        return True, recent, key
+
+    def record_failed_attempt(key: tuple[str, str, str], recent: list[float]) -> int:
+        attempts_store = application.config["LOGIN_ATTEMPTS"]
+        max_attempts = application.config["LOGIN_MAX_ATTEMPTS"]
+        recent.append(time.monotonic())
+        attempts_store[key] = recent
+        return max(0, max_attempts - len(recent))
+
+    def issue_password_reset(con: sqlite3.Connection, user_row, reset_endpoint: str) -> None:
+        if not user_row or not user_row["email"]:
+            return
+        raw_token = secrets.token_urlsafe(32)
+        token_hash = hash_reset_token(raw_token)
+        now = datetime.now()
+        ttl = int(application.config["RESET_TOKEN_MINUTES"])
+        expires_at = (now + timedelta(minutes=ttl)).isoformat(timespec="seconds")
+        with transaction(con):
+            # Invalidate earlier unused reset tokens for this user
+            con.execute(
+                "UPDATE password_resets SET used_at = ? WHERE user_id = ? AND used_at IS NULL",
+                (now.isoformat(timespec="seconds"), user_row["id"]),
+            )
+            con.execute(
+                "INSERT INTO password_resets(user_id, token_hash, expires_at, created_at) "
+                "VALUES(?, ?, ?, ?)",
+                (
+                    user_row["id"],
+                    token_hash,
+                    expires_at,
+                    now.isoformat(timespec="seconds"),
+                ),
+            )
+        reset_url = url_for(reset_endpoint, token=raw_token, _external=True)
+        bakery = application.config["BAKERY_NAME"]
+        subject = f"{bakery} — Password Reset Link"
+        text_body = (
+            f"Hello {user_row['username']},\n\n"
+            f"We received a request to reset your password for {bakery}.\n"
+            f"Use the link below within {ttl} minutes:\n{reset_url}\n\n"
+            "If you did not request this, you can safely ignore this email."
+        )
+        ok, info = mailer.send_email(user_row["email"], subject, text_body)
+        if not ok:
+            logging.warning("Password reset email not sent (%s).", info)
+            if application.config.get("ALLOW_DEV_RESET_LOG"):
+                logging.warning("DEV ONLY reset URL for %s: %s", user_row["username"], reset_url)
+
+    def get_valid_reset_row(con: sqlite3.Connection, raw_token: str, role: str):
+        if not raw_token or len(raw_token) < 16:
+            return None
+        row = con.execute(
+            """SELECT pr.id AS reset_id, pr.user_id, pr.expires_at, pr.used_at,
+                      u.username, u.role, u.email
+               FROM password_resets pr
+               JOIN users u ON u.id = pr.user_id
+               WHERE pr.token_hash = ? AND u.role = ?""",
+            (hash_reset_token(raw_token), role),
+        ).fetchone()
+        if row is None or row["used_at"] is not None:
+            return None
+        try:
+            expires_at = datetime.fromisoformat(row["expires_at"])
+        except ValueError:
+            return None
+        if datetime.now() > expires_at:
+            return None
+        return row
 
     def get_csrf_token() -> str:
         token = session.get("_csrf_token")
@@ -367,13 +1279,47 @@ def create_app() -> Flask:
 
     @application.context_processor
     def inject_template_helpers():
+        today_iso = date.today().isoformat()
+        active_theme = None
+        user_row = None
+        try:
+            con = get_db()
+            active_theme = resolve_active_theme(con, get_settings(con), today_iso)
+            user_row = get_current_user_row(con)
+        except sqlite3.Error:
+            active_theme = None
+            user_row = None
+        role = user_row["role"] if user_row else None
+        new_online_count = 0
+        if role == "owner":
+            try:
+                con = get_db()
+                new_online_count = int(
+                    con.execute(
+                        "SELECT COUNT(*) FROM bills "
+                        "WHERE order_source = 'online' AND order_status = 'new' AND status = 'active'"
+                    ).fetchone()[0]
+                )
+            except sqlite3.Error:
+                new_online_count = 0
         return {
             "csrf_token": get_csrf_token(),
-            "current_user": session.get("username"),
-            "today_iso": date.today().isoformat(),
+            "current_user": user_row["username"] if user_row else None,
+            "current_user_role": role,
+            "current_user_email": user_row["email"] if user_row else None,
+            "current_customer_id": user_row["customer_id"] if user_row else None,
+            "is_owner": role == "owner",
+            "is_customer": role == "customer",
+            "cart_count": cart_item_count() if role != "owner" else 0,
+            "new_online_order_count": new_online_count,
+            "order_status_labels": ORDER_STATUS_LABELS,
+            "fulfillment_labels": FULFILLMENT_LABELS,
+            "payment_status_labels": PAYMENT_STATUS_LABELS,
+            "today_iso": today_iso,
             "csp_nonce": getattr(g, "csp_nonce", ""),
             "bakery_name": application.config["BAKERY_NAME"],
             "bakery_caption": application.config["BAKERY_CAPTION"],
+            "active_theme": active_theme,
         }
 
     @application.before_request
@@ -391,29 +1337,83 @@ def create_app() -> Flask:
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("X-Frame-Options", "DENY")
         response.headers.setdefault("Referrer-Policy", "same-origin")
-        response.headers.setdefault(
-            "Content-Security-Policy",
-            f"default-src 'self'; script-src 'self' 'nonce-{nonce}'; "
-            "style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
-            "object-src 'none'; base-uri 'self'; frame-ancestors 'none'",
-        )
+        if getattr(g, "allow_razorpay_csp", False):
+            csp = (
+                f"default-src 'self'; "
+                f"script-src 'self' 'nonce-{nonce}' https://checkout.razorpay.com; "
+                "style-src 'self' 'unsafe-inline'; "
+                "img-src 'self' data: https://*.razorpay.com; "
+                "frame-src https://api.razorpay.com https://checkout.razorpay.com; "
+                "connect-src 'self' https://api.razorpay.com https://lumberjack.razorpay.com; "
+                "object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+            )
+        else:
+            csp = (
+                f"default-src 'self'; script-src 'self' 'nonce-{nonce}'; "
+                "style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+                "object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+            )
+        response.headers.setdefault("Content-Security-Policy", csp)
         return response
 
     def login_required(view):
         @wraps(view)
         def wrapped(*args, **kwargs):
             con = get_db()
-            if not has_users(con):
-                return redirect(url_for("setup"))
-            user_id = session.get("user_id")
-            if not user_id:
-                return redirect(url_for("login", next=request.full_path.rstrip("?")))
-            user = con.execute(
-                "SELECT id, username FROM users WHERE id=?", (user_id,)
-            ).fetchone()
+            user = get_current_user_row(con)
             if user is None:
-                session.clear()
-                return redirect(url_for("login"))
+                if not has_owner(con):
+                    return redirect(url_for("setup"))
+                if request.is_json:
+                    return jsonify({"ok": False, "error": "Your session expired. Please sign in again."}), 401
+                return redirect_to_login(request.full_path.rstrip("?"))
+            g.user = user
+            return view(*args, **kwargs)
+
+        return wrapped
+
+    def owner_required(view):
+        @wraps(view)
+        def wrapped(*args, **kwargs):
+            con = get_db()
+            if not has_owner(con):
+                return redirect(url_for("setup"))
+            user = get_current_user_row(con)
+            if user is None:
+                if request.is_json:
+                    return jsonify({"ok": False, "error": "Your session expired. Please sign in again."}), 401
+                return redirect_to_login(request.full_path.rstrip("?"))
+            if user["role"] != "owner":
+                if request.method in ("GET", "HEAD"):
+                    flash(
+                        "That page is only for the bakery owner. We've brought you back to the shop.",
+                        "info",
+                    )
+                    return redirect(url_for("shop"))
+                abort(403, description="Owner access required. Customers cannot perform this action.")
+            g.user = user
+            return view(*args, **kwargs)
+
+        return wrapped
+
+    def customer_required(view):
+        @wraps(view)
+        def wrapped(*args, **kwargs):
+            con = get_db()
+            user = get_current_user_row(con)
+            if user is None:
+                if request.path.startswith("/my-orders/") and request.method == "POST":
+                    return jsonify({"ok": False, "error": "Your session expired. Please sign in again."}), 401
+                return redirect_to_login(request.full_path.rstrip("?"))
+            if user["role"] != "customer" or not user["customer_id"]:
+                if request.method in ("GET", "HEAD"):
+                    flash(
+                        "That page is for customer accounts. We've brought you back to the owner panel.",
+                        "info",
+                    )
+                    return redirect(url_for("billing"))
+                abort(403, description="This action is only available to customer accounts.")
+            g.user = user
             return view(*args, **kwargs)
 
         return wrapped
@@ -421,16 +1421,26 @@ def create_app() -> Flask:
     @application.route("/setup", methods=["GET", "POST"])
     def setup():
         con = get_db()
-        if has_users(con):
-            return redirect(url_for("billing") if session.get("user_id") else url_for("login"))
+        if has_owner(con):
+            user = get_current_user_row(con)
+            if user and user["role"] == "owner":
+                return redirect(url_for("billing"))
+            if user and user["role"] == "customer":
+                return redirect(url_for("shop"))
+            return redirect(url_for("login"))
 
         username = ""
+        email_raw = ""
         if request.method == "POST":
             username = request.form.get("username", "").strip()
+            email_raw = request.form.get("email", "").strip()
+            email_val, email_ok = parse_email(email_raw)
             password = request.form.get("password", "")
             confirm = request.form.get("confirm_password", "")
             if not username or len(username) < 3:
                 flash("Username must be at least 3 characters.", "error")
+            elif not email_ok:
+                flash("Please enter a valid email address (or leave it blank).", "error")
             elif len(password) < 6:
                 flash("Password must be at least 6 characters.", "error")
             elif password != confirm:
@@ -439,72 +1449,116 @@ def create_app() -> Flask:
                 try:
                     with transaction(con):
                         cur = con.execute(
-                            "INSERT INTO users(username, password_hash, created_at) VALUES(?,?,?)",
+                            "INSERT INTO users(username, password_hash, role, email, created_at) "
+                            "VALUES(?, ?, 'owner', ?, ?)",
                             (
                                 username,
                                 generate_password_hash(password),
+                                email_val,
                                 datetime.now().isoformat(timespec="seconds"),
                             ),
                         )
                 except sqlite3.IntegrityError:
-                    flash("That username is already taken.", "error")
+                    flash("That username or email is already taken.", "error")
                 else:
-                    session.clear()
-                    session["user_id"] = cur.lastrowid
-                    session["username"] = username
-                    get_csrf_token()
+                    row = con.execute(
+                        "SELECT id, username, role, email, customer_id FROM users WHERE id=?",
+                        (cur.lastrowid,),
+                    ).fetchone()
+                    set_user_session(row)
                     flash("Owner account created. Welcome!", "success")
                     return redirect(url_for("billing"))
 
-        return render_template("setup.html", username=username)
+        return render_template("setup.html", username=username, email=email_raw)
 
-    @application.route("/login", methods=["GET", "POST"])
-    def login():
+    def handle_unified_login(default_card: str = "owner"):
+        """Single server-side login flow shared by both cards.
+
+        Role is ALWAYS determined from users.role in the database, never from which card was clicked.
+        """
         con = get_db()
-        if not has_users(con):
+        if not has_owner(con):
             return redirect(url_for("setup"))
-        if session.get("user_id"):
-            return redirect(url_for("billing"))
+        existing = get_current_user_row(con)
+        if existing:
+            return redirect(url_for("billing") if existing["role"] == "owner" else url_for("shop"))
 
-        next_url = request.values.get("next", "")
-        username = ""
+        settings = get_settings(con)
+        raw_next = request.values.get("next", "")
+        next_url = safe_next_url(raw_next, fallback="")
+        active_card = request.values.get("card", default_card).strip().lower()
+        if active_card not in ("owner", "customer"):
+            active_card = default_card
+        # Auto-focus Customer card when redirected from a customer-only page like /checkout
+        if request.method == "GET" and next_url and is_customer_only_path(next_url):
+            active_card = "customer"
+
+        owner_username = ""
+        customer_email = ""
         if request.method == "POST":
-            username = request.form.get("username", "").strip()
+            identifier = (
+                request.form.get("identifier")
+                or request.form.get("username")
+                or request.form.get("email")
+                or ""
+            ).strip()
             password = request.form.get("password", "")
-            attempts_store = application.config["LOGIN_ATTEMPTS"]
-            max_attempts = application.config["LOGIN_MAX_ATTEMPTS"]
-            lockout = application.config["LOGIN_LOCKOUT_SECONDS"]
-            key = (request.remote_addr or "local", username.lower())
-            now_ts = time.monotonic()
-            recent = [ts for ts in attempts_store.get(key, []) if now_ts - ts < lockout]
+            if active_card == "customer":
+                customer_email = identifier
+            else:
+                owner_username = identifier
 
-            if len(recent) >= max_attempts:
-                attempts_store[key] = recent
+            allowed, recent, key = check_rate_limit("login", identifier)
+            if not allowed:
                 flash(
                     "Too many failed login attempts. Please wait a few minutes and try again.",
                     "error",
                 )
-                return render_template("login.html", next_url=next_url, username=username), 429
+                return render_template(
+                    "login.html",
+                    next_url=next_url,
+                    owner_username=owner_username,
+                    customer_email=customer_email,
+                    active_card=active_card,
+                    settings=settings,
+                ), 429
 
+            # Look up across ALL accounts — role comes strictly from DB, NEVER from the submitted card!
             user = con.execute(
-                "SELECT id, username, password_hash FROM users WHERE username=?",
-                (username,),
+                "SELECT id, username, password_hash, role, email, customer_id "
+                "FROM users WHERE username=? OR email=?",
+                (identifier, identifier.lower()),
             ).fetchone()
             if user and check_password_hash(user["password_hash"], password):
-                attempts_store.pop(key, None)
-                session.clear()
-                session["user_id"] = user["id"]
-                session["username"] = user["username"]
-                get_csrf_token()
-                flash(f"Signed in as {user['username']}.", "success")
-                return redirect(safe_next_url(next_url))
+                application.config["LOGIN_ATTEMPTS"].pop(key, None)
+                set_user_session(user)
+                dest, was_blocked_next = resolve_post_login_url(user, raw_next)
+                if user["role"] == "owner":
+                    flash(f"Welcome back, {user['username']}.", "success")
+                else:
+                    csum = (
+                        get_customer_summary(con, user["customer_id"], settings)
+                        if user["customer_id"]
+                        else None
+                    )
+                    if csum:
+                        flash(
+                            f"Welcome back, {csum['name']}! Your loyalty status: {csum['badge_label']}.",
+                            "success",
+                        )
+                    else:
+                        flash("Signed in successfully.", "success")
+                    if was_blocked_next:
+                        flash(
+                            "That page is only for the bakery owner. We've brought you back to the shop.",
+                            "info",
+                        )
+                return redirect(dest)
 
-            recent.append(now_ts)
-            attempts_store[key] = recent
-            remaining = max_attempts - len(recent)
+            remaining = record_failed_attempt(key, recent)
             if remaining > 0:
                 flash(
-                    f"Invalid username or password. ({remaining} attempt{'s' if remaining != 1 else ''} left.)",
+                    f"That username/email or password didn't match. Please try again. ({remaining} attempt{'s' if remaining != 1 else ''} left.)",
                     "error",
                 )
             else:
@@ -513,57 +1567,988 @@ def create_app() -> Flask:
                     "error",
                 )
 
-        return render_template("login.html", next_url=next_url, username=username)
+        return render_template(
+            "login.html",
+            next_url=next_url,
+            owner_username=owner_username,
+            customer_email=customer_email,
+            active_card=active_card,
+            settings=settings,
+        )
+
+    @application.route("/login", methods=["GET", "POST"])
+    def login():
+        return handle_unified_login(default_card="customer")
+
+    @application.route("/forgot-password", methods=["GET", "POST"])
+    def forgot_password():
+        con = get_db()
+        if request.method == "POST":
+            identifier = request.form.get("identifier", "").strip()
+            allowed, recent, key = check_rate_limit("reset_owner", identifier or "anon")
+            if not allowed:
+                flash("Too many password reset requests. Please wait a few minutes.", "error")
+                return render_template(
+                    "forgot_password.html",
+                    portal="owner",
+                    identifier=identifier,
+                    smtp_ready=mailer.is_smtp_configured(),
+                ), 429
+            record_failed_attempt(key, recent)
+            if identifier:
+                user = con.execute(
+                    "SELECT id, username, role, email FROM users "
+                    "WHERE (username=? OR email=?) AND role='owner'",
+                    (identifier, identifier.lower()),
+                ).fetchone()
+                issue_password_reset(con, user, "reset_password")
+            flash(
+                "If a matching owner account has a recovery email on file, a password reset link has been sent.",
+                "info",
+            )
+            return redirect(url_for("login"))
+
+        return render_template(
+            "forgot_password.html",
+            portal="owner",
+            identifier="",
+            smtp_ready=mailer.is_smtp_configured(),
+        )
+
+    @application.route("/reset-password/<token>", methods=["GET", "POST"])
+    def reset_password(token: str):
+        con = get_db()
+        row = get_valid_reset_row(con, token, "owner")
+        if row is None:
+            flash("This password reset link is invalid or has expired.", "error")
+            return redirect(url_for("forgot_password"))
+        if request.method == "POST":
+            new_pw = request.form.get("new_password", "")
+            confirm_pw = request.form.get("confirm_password", "")
+            if len(new_pw) < 6:
+                flash("New password must be at least 6 characters.", "error")
+            elif new_pw != confirm_pw:
+                flash("Passwords do not match.", "error")
+            else:
+                now_iso = datetime.now().isoformat(timespec="seconds")
+                with transaction(con):
+                    con.execute(
+                        "UPDATE users SET password_hash=? WHERE id=?",
+                        (generate_password_hash(new_pw), row["user_id"]),
+                    )
+                    con.execute(
+                        "UPDATE password_resets SET used_at=? WHERE user_id=? AND used_at IS NULL",
+                        (now_iso, row["user_id"]),
+                    )
+                session.clear()
+                get_csrf_token()
+                flash("Password reset successfully. Please sign in.", "success")
+                return redirect(url_for("login"))
+        return render_template("reset_password.html", portal="owner", username=row["username"])
+
+    @application.route("/customer/register", methods=["GET", "POST"])
+    def customer_register():
+        con = get_db()
+        existing = get_current_user_row(con)
+        if existing:
+            return redirect(url_for("shop") if existing["role"] == "customer" else url_for("billing"))
+
+        form = {"name": "", "email": "", "phone": ""}
+        next_url = request.values.get("next", "")
+        if request.method == "POST":
+            name = request.form.get("name", "").strip()
+            email_raw = request.form.get("email", "").strip()
+            phone_raw = request.form.get("phone", "").strip()
+            password = request.form.get("password", "")
+            confirm = request.form.get("confirm_password", "")
+            form = {"name": name, "email": email_raw, "phone": phone_raw}
+
+            email_val, email_ok = parse_email(email_raw)
+            phone_val, phone_ok = parse_phone(phone_raw)
+            if not name or len(name) < 2:
+                flash("Please enter your full name (at least 2 characters).", "error")
+            elif not email_val or not email_ok:
+                flash("Please enter a valid email address.", "error")
+            elif not phone_ok:
+                flash("Please enter a valid phone number (7–15 digits) or leave it blank.", "error")
+            elif len(password) < 6:
+                flash("Password must be at least 6 characters.", "error")
+            elif password != confirm:
+                flash("Passwords do not match.", "error")
+            elif con.execute(
+                "SELECT 1 FROM users WHERE email=? OR username=?",
+                (email_val, email_val),
+            ).fetchone():
+                flash("An account with this email already exists. Please sign in instead.", "error")
+            elif phone_val and con.execute(
+                "SELECT 1 FROM customers WHERE phone=?",
+                (phone_val,),
+            ).fetchone():
+                flash(
+                    "That phone number is already registered at the bakery. "
+                    "Please leave phone blank or ask the bakery to link your account.",
+                    "error",
+                )
+            else:
+                now_iso = datetime.now().isoformat(timespec="seconds")
+                try:
+                    with transaction(con):
+                        cust_cur = con.execute(
+                            "INSERT INTO customers(name, phone, email, created_at) VALUES(?,?,?,?)",
+                            (name, phone_val, email_val, now_iso),
+                        )
+                        user_cur = con.execute(
+                            "INSERT INTO users(username, password_hash, role, email, customer_id, created_at) "
+                            "VALUES(?, ?, 'customer', ?, ?, ?)",
+                            (
+                                email_val,
+                                generate_password_hash(password),
+                                email_val,
+                                cust_cur.lastrowid,
+                                now_iso,
+                            ),
+                        )
+                except sqlite3.IntegrityError:
+                    flash("Could not create account — email or phone is already in use.", "error")
+                else:
+                    row = con.execute(
+                        "SELECT id, username, role, email, customer_id FROM users WHERE id=?",
+                        (user_cur.lastrowid,),
+                    ).fetchone()
+                    set_user_session(row)
+                    dest, _ = resolve_post_login_url(row, next_url)
+                    flash(
+                        f"Welcome to {application.config['BAKERY_NAME']}, {name}! "
+                        "Your loyalty status: Bronze · Normal.",
+                        "success",
+                    )
+                    return redirect(dest)
+
+        return render_template("customer_register.html", form=form, next_url=next_url)
+
+    @application.route("/customer/login", methods=["GET", "POST"])
+    def customer_login():
+        return handle_unified_login(default_card="customer")
+
+    @application.route("/customer/forgot-password", methods=["GET", "POST"])
+    def customer_forgot_password():
+        con = get_db()
+        if request.method == "POST":
+            identifier = request.form.get("identifier", "").strip().lower()
+            allowed, recent, key = check_rate_limit("reset_customer", identifier or "anon")
+            if not allowed:
+                flash("Too many password reset requests. Please wait a few minutes.", "error")
+                return render_template(
+                    "forgot_password.html",
+                    portal="customer",
+                    identifier=identifier,
+                    smtp_ready=mailer.is_smtp_configured(),
+                ), 429
+            record_failed_attempt(key, recent)
+            if identifier:
+                user = con.execute(
+                    "SELECT id, username, role, email FROM users "
+                    "WHERE (email=? OR username=?) AND role='customer'",
+                    (identifier, identifier),
+                ).fetchone()
+                issue_password_reset(con, user, "customer_reset_password")
+            flash(
+                "If a customer account matches that email, a password reset link has been sent.",
+                "info",
+            )
+            return redirect(url_for("customer_login"))
+
+        return render_template(
+            "forgot_password.html",
+            portal="customer",
+            identifier="",
+            smtp_ready=mailer.is_smtp_configured(),
+        )
+
+    @application.route("/customer/reset-password/<token>", methods=["GET", "POST"])
+    def customer_reset_password(token: str):
+        con = get_db()
+        row = get_valid_reset_row(con, token, "customer")
+        if row is None:
+            flash("This password reset link is invalid or has expired.", "error")
+            return redirect(url_for("customer_forgot_password"))
+        if request.method == "POST":
+            new_pw = request.form.get("new_password", "")
+            confirm_pw = request.form.get("confirm_password", "")
+            if len(new_pw) < 6:
+                flash("New password must be at least 6 characters.", "error")
+            elif new_pw != confirm_pw:
+                flash("Passwords do not match.", "error")
+            else:
+                now_iso = datetime.now().isoformat(timespec="seconds")
+                with transaction(con):
+                    con.execute(
+                        "UPDATE users SET password_hash=? WHERE id=?",
+                        (generate_password_hash(new_pw), row["user_id"]),
+                    )
+                    con.execute(
+                        "UPDATE password_resets SET used_at=? WHERE user_id=? AND used_at IS NULL",
+                        (now_iso, row["user_id"]),
+                    )
+                session.clear()
+                get_csrf_token()
+                flash("Password reset successfully. Please sign in.", "success")
+                return redirect(url_for("customer_login"))
+        return render_template("reset_password.html", portal="customer", username=row["username"])
+
+    @application.route("/shop")
+    def shop():
+        """Publicly visible storefront — guests can browse and add to cart; login required at checkout."""
+        con = get_db()
+        settings = get_settings(con)
+        today_iso = date.today().isoformat()
+        rows = con.execute(
+            "SELECT id, name, price, stock, dietary_type, festival_key, available_from, available_to "
+            "FROM products ORDER BY name COLLATE NOCASE"
+        ).fetchall()
+        products_public = [
+            dict(p)
+            for p in rows
+            if (not p["available_from"] or p["available_from"] <= today_iso)
+            and (not p["available_to"] or p["available_to"] >= today_iso)
+        ]
+        user = get_current_user_row(con)
+        customer_summary = None
+        is_star = False
+        if user and user["role"] == "customer" and user["customer_id"]:
+            customer_summary = get_customer_summary(con, user["customer_id"], settings)
+            is_star = bool(customer_summary and customer_summary["category"] == "Star")
+
+        solemn = is_solemn_day(con, today_iso)
+        active_offers = (
+            []
+            if solemn
+            else [
+                dict(o)
+                for o in con.execute(
+                    """SELECT o.id, o.name, o.offer_type, o.value, o.star_only,
+                              o.combo_qty_a, o.combo_qty_b, o.start_date, o.end_date,
+                              p.name AS product_name, pb.name AS combo_product_name
+                       FROM offers o
+                       LEFT JOIN products p ON p.id = o.product_id
+                       LEFT JOIN products pb ON pb.id = o.combo_product_id
+                       WHERE o.is_active = 1 AND o.start_date <= ? AND o.end_date >= ?
+                       ORDER BY o.star_only ASC, o.id DESC""",
+                    (today_iso, today_iso),
+                ).fetchall()
+            ]
+        )
+        return render_template(
+            "shop.html",
+            products=products_public,
+            customer=customer_summary,
+            is_star=is_star,
+            active_offers=active_offers,
+            solemn=solemn,
+            settings=settings,
+            cart=get_cart_dict(),
+        )
+
+    @application.route("/cart")
+    def cart_view():
+        con = get_db()
+        user = get_current_user_row(con)
+        if user and user["role"] == "owner":
+            flash("Use Billing to create in-store bills for customers.", "info")
+            return redirect(url_for("billing"))
+        settings = get_settings(con)
+        customer_summary = None
+        is_star = False
+        if user and user["role"] == "customer" and user["customer_id"]:
+            customer_summary = get_customer_summary(con, user["customer_id"], settings)
+            is_star = bool(customer_summary and customer_summary["category"] == "Star")
+        summary = build_cart_preview(con, is_star)
+        return render_template(
+            "cart.html",
+            cart_summary=summary,
+            customer=customer_summary,
+            is_star=is_star,
+        )
+
+    @application.post("/cart/add")
+    def cart_add():
+        con = get_db()
+        user = get_current_user_row(con)
+        if user and user["role"] == "owner":
+            abort(403, description="Owners use the Billing screen to record orders.")
+        pid = parse_non_negative_int(request.form.get("product_id"))
+        qty = parse_non_negative_int(request.form.get("qty", "1"))
+        next_url = safe_next_url(request.form.get("next"), url_for("shop"))
+        if not pid or not qty or qty <= 0:
+            flash("Please choose a valid quantity.", "error")
+            return redirect(next_url)
+
+        today_iso = date.today().isoformat()
+        prod = con.execute(
+            "SELECT id, name, stock, available_from, available_to FROM products WHERE id=?",
+            (pid,),
+        ).fetchone()
+        if prod is None:
+            flash("That item is no longer available.", "error")
+            return redirect(next_url)
+        if (prod["available_from"] and prod["available_from"] > today_iso) or (
+            prod["available_to"] and prod["available_to"] < today_iso
+        ):
+            flash(f"'{prod['name']}' is not currently available.", "error")
+            return redirect(next_url)
+        if int(prod["stock"]) <= 0:
+            flash(f"Sorry, '{prod['name']}' is out of stock.", "error")
+            return redirect(next_url)
+
+        cart = get_cart_dict()
+        new_qty = cart.get(str(pid), 0) + qty
+        if new_qty > int(prod["stock"]):
+            flash(
+                f"Only {prod['stock']} of '{prod['name']}' available right now.",
+                "error",
+            )
+            new_qty = int(prod["stock"])
+        else:
+            flash(f"Added {qty} × {prod['name']} to your cart.", "success")
+        cart[str(pid)] = new_qty
+        set_cart_dict(cart)
+        return redirect(next_url)
+
+    @application.post("/cart/update")
+    def cart_update():
+        con = get_db()
+        user = get_current_user_row(con)
+        if user and user["role"] == "owner":
+            abort(403, description="Owners use the Billing screen.")
+        pid = parse_non_negative_int(request.form.get("product_id"))
+        qty = parse_non_negative_int(request.form.get("qty"))
+        if not pid or qty is None:
+            flash("Please enter a valid quantity.", "error")
+            return redirect(url_for("cart_view"))
+        cart = get_cart_dict()
+        if qty == 0:
+            cart.pop(str(pid), None)
+            set_cart_dict(cart)
+            flash("Item removed from cart.", "info")
+            return redirect(url_for("cart_view"))
+        prod = con.execute("SELECT id, name, stock FROM products WHERE id=?", (pid,)).fetchone()
+        if prod is None:
+            cart.pop(str(pid), None)
+            set_cart_dict(cart)
+            flash("Item is no longer available and was removed.", "error")
+            return redirect(url_for("cart_view"))
+        if qty > int(prod["stock"]):
+            flash(f"Only {prod['stock']} of '{prod['name']}' left in stock.", "error")
+            qty = max(0, int(prod["stock"]))
+        if qty == 0:
+            cart.pop(str(pid), None)
+        else:
+            cart[str(pid)] = qty
+        set_cart_dict(cart)
+        return redirect(url_for("cart_view"))
+
+    @application.post("/cart/remove")
+    def cart_remove():
+        pid = parse_non_negative_int(request.form.get("product_id"))
+        if pid:
+            cart = get_cart_dict()
+            cart.pop(str(pid), None)
+            set_cart_dict(cart)
+            flash("Item removed from cart.", "info")
+        return redirect(url_for("cart_view"))
+
+    @application.post("/cart/clear")
+    def cart_clear():
+        session.pop("cart", None)
+        flash("Cart cleared.", "info")
+        return redirect(url_for("shop"))
+
+    @application.route("/checkout", methods=["GET", "POST"])
+    @customer_required
+    def checkout():
+        con = get_db()
+        settings = get_settings(con)
+        cid = g.user["customer_id"]
+        cust = get_customer_summary(con, cid, settings)
+        if cust is None:
+            abort(404, description="Customer profile not found.")
+        is_star = cust["category"] == "Star"
+        cart = get_cart_dict()
+        if not cart:
+            flash("Your cart is empty. Add items from the shop first.", "info")
+            return redirect(url_for("shop"))
+
+        summary = build_cart_preview(con, is_star)
+        form = {
+            "fulfillment_type": "pickup",
+            "payment_method": "cash_on_pickup",
+            "delivery_phone": cust.get("phone") or "",
+            "delivery_address": "",
+            "order_notes": "",
+        }
+        if request.method == "POST":
+            idem_key = (request.form.get("idempotency_key") or "").strip()[:80]
+            if idem_key:
+                existing = con.execute(
+                    "SELECT id, customer_id FROM bills WHERE idempotency_key=?",
+                    (idem_key,),
+                ).fetchone()
+                if existing and existing["customer_id"] == cid:
+                    flash(f"Order #{existing['id']} was already placed.", "info")
+                    return redirect(url_for("my_order_detail", bill_id=existing["id"]))
+
+            fulfillment = request.form.get("fulfillment_type", "pickup").strip().lower()
+            payment_method = request.form.get("payment_method", "cash_on_pickup").strip().lower()
+            phone_raw = request.form.get("delivery_phone", "").strip()
+            address = request.form.get("delivery_address", "").strip()[:400]
+            notes = request.form.get("order_notes", "").strip()[:300]
+            form = {
+                "fulfillment_type": fulfillment,
+                "payment_method": payment_method,
+                "delivery_phone": phone_raw,
+                "delivery_address": address,
+                "order_notes": notes,
+            }
+
+            phone_val, phone_ok = parse_phone(phone_raw)
+            if fulfillment not in ("pickup", "delivery"):
+                flash("Choose either Pickup or Delivery.", "error")
+            elif payment_method not in ("cash_on_pickup", "razorpay"):
+                flash("Choose a valid payment method.", "error")
+            elif fulfillment == "delivery" and payment_method == "cash_on_pickup":
+                flash("Cash on pickup is only available for pickup orders. Choose Razorpay for delivery.", "error")
+            elif fulfillment == "delivery" and len(address) < 8:
+                flash("Please enter your full delivery address (at least 8 characters).", "error")
+            elif fulfillment == "delivery" and not phone_val:
+                flash("Please enter a valid contact phone number for delivery.", "error")
+            elif phone_raw and not phone_ok:
+                flash("Please enter a valid phone number (7–15 digits).", "error")
+            else:
+                today_iso = date.today().isoformat()
+                now_iso = datetime.now().isoformat(timespec="seconds")
+                online_tax = application.config["ONLINE_TAX_PERCENT"]
+                try:
+                    with transaction(con):
+                        # Re-fetch ALL prices, stock, availability, and loyalty inside the transaction
+                        pids = [int(k) for k in cart.keys()]
+                        placeholders = ",".join("?" for _ in pids)
+                        prod_rows = con.execute(
+                            f"SELECT * FROM products WHERE id IN ({placeholders})", pids
+                        ).fetchall()
+                        by_id = {int(r["id"]): r for r in prod_rows}
+                        picked: list[tuple[sqlite3.Row, int]] = []
+                        for pid_str, qty in cart.items():
+                            pid = int(pid_str)
+                            prod = by_id.get(pid)
+                            if prod is None:
+                                raise OutOfStockError("An item in your cart", 0)
+                            if (prod["available_from"] and prod["available_from"] > today_iso) or (
+                                prod["available_to"] and prod["available_to"] < today_iso
+                            ):
+                                raise OutOfStockError(prod["name"], 0)
+                            picked.append((prod, qty))
+
+                        if not picked:
+                            raise OutOfStockError("Your cart", 0)
+
+                        # Recalculate customer Star status & offers server-side
+                        offer_res = compute_auto_offers(
+                            con,
+                            picked,
+                            is_star,
+                            today_iso,
+                            bool(settings["allow_offer_stacking"]),
+                        )
+                        calc = calculate_bill(
+                            picked,
+                            "percent",
+                            ZERO,
+                            online_tax,
+                            item_offer_savings=offer_res["item_savings"],
+                            item_offer_names=offer_res["item_offer_names"],
+                        )
+
+                        # Atomic stock deduction — prevents two customers buying the last item!
+                        for prod, qty in picked:
+                            upd = con.execute(
+                                "UPDATE products SET stock = stock - ? WHERE id = ? AND stock >= ?",
+                                (qty, prod["id"], qty),
+                            )
+                            if upd.rowcount != 1:
+                                cur_stock = con.execute(
+                                    "SELECT stock FROM products WHERE id=?", (prod["id"],)
+                                ).fetchone()
+                                avail = int(cur_stock["stock"]) if cur_stock else 0
+                                raise OutOfStockError(prod["name"], avail)
+
+                        pay_status = "cash_on_pickup" if payment_method == "cash_on_pickup" else "unpaid"
+                        applied_json = (
+                            json.dumps(
+                                [
+                                    {"name": o["name"], "saving": str(o["saving"])}
+                                    for o in offer_res["applied"]
+                                ]
+                            )
+                            if offer_res["applied"]
+                            else None
+                        )
+                        cur = con.execute(
+                            """INSERT INTO bills(
+                                   day, customer_id, customer_name, subtotal,
+                                   discount_type, discount_value, discount_amount,
+                                   taxable_amount, tax_percent, tax_amount, total,
+                                   idempotency_key, status,
+                                   order_source, fulfillment_type, order_status,
+                                   payment_method, payment_status,
+                                   delivery_address, delivery_phone, order_notes,
+                                   offer_saving, applied_offers_json, created_at
+                               ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                            (
+                                today_iso,
+                                cid,
+                                cust["name"],
+                                float(calc["subtotal"]),
+                                "percent",
+                                0.0,
+                                float(calc["discount_amount"]),
+                                float(calc["taxable_amount"]),
+                                float(online_tax),
+                                float(calc["tax_amount"]),
+                                float(calc["total"]),
+                                idem_key or None,
+                                "active",
+                                "online",
+                                fulfillment,
+                                "new",
+                                payment_method,
+                                pay_status,
+                                address if fulfillment == "delivery" else None,
+                                phone_val or cust.get("phone"),
+                                notes or None,
+                                float(calc["offer_saving"]),
+                                applied_json,
+                                now_iso,
+                            ),
+                        )
+                        bill_id = cur.lastrowid
+                        for line in calc["items"]:
+                            con.execute(
+                                """INSERT INTO bill_items(
+                                       bill_id, product_id, product_name, qty,
+                                       unit_cost, unit_price, line_subtotal,
+                                       line_discount, line_sales, line_tax, line_cost,
+                                       offer_name, offer_saving
+                                   ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                                (
+                                    bill_id,
+                                    line["product_id"],
+                                    line["product_name"],
+                                    line["qty"],
+                                    float(line["unit_cost"]),
+                                    float(line["unit_price"]),
+                                    float(line["line_subtotal"]),
+                                    float(line["line_discount"]),
+                                    float(line["line_sales"]),
+                                    float(line["line_tax"]),
+                                    float(line["line_cost"]),
+                                    line.get("offer_name"),
+                                    float(line.get("line_offer_saving", ZERO)),
+                                ),
+                            )
+                except OutOfStockError as exc:
+                    flash(
+                        f"Sorry, '{exc.product_name}' only has {exc.available} left in stock. "
+                        "Please update your cart and try again.",
+                        "error",
+                    )
+                    return redirect(url_for("cart_view"))
+                except sqlite3.IntegrityError:
+                    flash("This order appears to have been submitted already. Check My Orders.", "info")
+                    return redirect(url_for("my_orders"))
+
+                session.pop("cart", None)
+                if payment_method == "cash_on_pickup":
+                    flash(f"Order #{bill_id} placed! Please pay cash on pickup.", "success")
+                else:
+                    flash(
+                        f"Order #{bill_id} created! Complete payment via Razorpay (Test Mode) below.",
+                        "info",
+                    )
+                return redirect(url_for("my_order_detail", bill_id=bill_id))
+
+        return render_template(
+            "checkout.html",
+            cart_summary=summary,
+            customer=cust,
+            is_star=is_star,
+            form=form,
+            idempotency_key=secrets.token_urlsafe(24),
+        )
+
+    @application.route("/my-orders")
+    @customer_required
+    def my_orders():
+        con = get_db()
+        settings = get_settings(con)
+        cid = g.user["customer_id"]
+        summary = get_customer_summary(con, cid, settings)
+        if summary is None:
+            abort(404, description="Customer profile not found.")
+        orders = con.execute(
+            """SELECT b.id, b.day, b.total, b.status, b.order_source,
+                      b.fulfillment_type, b.order_status, b.payment_method,
+                      b.payment_status, b.offer_saving, b.created_at,
+                      COALESCE(SUM(bi.qty), 0) AS item_count
+               FROM bills b
+               LEFT JOIN bill_items bi ON bi.bill_id = b.id
+               WHERE b.customer_id = ?
+               GROUP BY b.id
+               ORDER BY b.id DESC
+               LIMIT 100""",
+            (cid,),
+        ).fetchall()
+        return render_template(
+            "my_orders.html",
+            customer=summary,
+            orders=orders,
+            settings=settings,
+        )
+
+    @application.route("/my-orders/<int:bill_id>")
+    @customer_required
+    def my_order_detail(bill_id: int):
+        con = get_db()
+        cid = g.user["customer_id"]
+        bill = con.execute(
+            """SELECT id, day, customer_id, customer_name, subtotal,
+                      discount_type, discount_value, discount_amount,
+                      taxable_amount, tax_percent, tax_amount, total,
+                      status, void_reason, order_source, fulfillment_type,
+                      order_status, payment_method, payment_status,
+                      delivery_address, delivery_phone, order_notes,
+                      razorpay_payment_id, paid_at, offer_saving, created_at
+               FROM bills
+               WHERE id = ? AND customer_id = ?""",
+            (bill_id, cid),
+        ).fetchone()
+        if bill is None:
+            abort(404, description="Order not found.")
+        # Explicitly exclude unit_cost / line_cost from customer query
+        items = con.execute(
+            """SELECT product_name, qty, unit_price, line_subtotal,
+                      offer_name, offer_saving
+               FROM bill_items
+               WHERE bill_id = ?
+               ORDER BY id ASC""",
+            (bill_id,),
+        ).fetchall()
+        rzp_cfg = payments.get_razorpay_config()
+        can_pay_razorpay = (
+            bill["status"] == "active"
+            and bill["order_status"] != "cancelled"
+            and bill["payment_method"] == "razorpay"
+            and bill["payment_status"] == "unpaid"
+        )
+        if can_pay_razorpay and rzp_cfg["configured"]:
+            g.allow_razorpay_csp = True
+        return render_template(
+            "my_order_detail.html",
+            bill=bill,
+            items=items,
+            item_count=sum(i["qty"] for i in items),
+            can_pay_razorpay=can_pay_razorpay,
+            razorpay_ready=rzp_cfg["configured"],
+            razorpay_error=rzp_cfg["error"],
+            customer_email=g.user["email"] or "",
+        )
+
+    @application.post("/my-orders/<int:bill_id>/razorpay/order")
+    @customer_required
+    def create_razorpay_order_route(bill_id: int):
+        con = get_db()
+        cid = g.user["customer_id"]
+        bill = con.execute(
+            """SELECT id, total, status, order_status, payment_method, payment_status,
+                      razorpay_order_id, delivery_phone, customer_name
+               FROM bills
+               WHERE id = ? AND customer_id = ?""",
+            (bill_id, cid),
+        ).fetchone()
+        if bill is None:
+            return jsonify({"ok": False, "error": "Order not found."}), 404
+        if bill["status"] != "active" or bill["order_status"] == "cancelled":
+            return jsonify({"ok": False, "error": "This order is cancelled."}), 400
+        if bill["payment_method"] != "razorpay":
+            return jsonify({"ok": False, "error": "This order does not use Razorpay."}), 400
+        if bill["payment_status"] == "paid":
+            return jsonify({"ok": False, "error": "This order is already paid."}), 400
+
+        cfg = payments.get_razorpay_config()
+        if not cfg["configured"]:
+            return jsonify({"ok": False, "error": cfg["error"]}), 400
+
+        amount_paise = int((to_money(bill["total"]) * HUNDRED).to_integral_value())
+        rz_order_id = bill["razorpay_order_id"]
+        if not rz_order_id:
+            ok, res = payments.create_razorpay_order(
+                amount_paise=amount_paise,
+                receipt=f"bakery-bill-{bill_id}",
+                notes={"bill_id": str(bill_id), "mode": "test"},
+            )
+            if not ok:
+                return jsonify({"ok": False, "error": str(res)}), 502
+            rz_order_id = res["id"]
+            with transaction(con):
+                con.execute(
+                    "UPDATE bills SET razorpay_order_id=? WHERE id=? AND customer_id=?",
+                    (rz_order_id, bill_id, cid),
+                )
+
+        # NEVER return key_secret to the browser!
+        return jsonify(
+            {
+                "ok": True,
+                "key_id": cfg["key_id"],
+                "order_id": rz_order_id,
+                "amount": amount_paise,
+                "currency": "INR",
+                "name": application.config["BAKERY_NAME"],
+                "description": f"Order #{bill_id}",
+                "prefill": {
+                    "name": bill["customer_name"] or "",
+                    "email": g.user["email"] or "",
+                    "contact": bill["delivery_phone"] or "",
+                },
+            }
+        )
+
+    @application.post("/my-orders/<int:bill_id>/razorpay/verify")
+    @customer_required
+    def verify_razorpay_payment_route(bill_id: int):
+        con = get_db()
+        cid = g.user["customer_id"]
+        bill = con.execute(
+            """SELECT id, status, order_status, payment_method, payment_status,
+                      razorpay_order_id
+               FROM bills
+               WHERE id = ? AND customer_id = ?""",
+            (bill_id, cid),
+        ).fetchone()
+        if bill is None:
+            return jsonify({"ok": False, "error": "Order not found."}), 404
+        if bill["status"] != "active" or bill["order_status"] == "cancelled":
+            return jsonify({"ok": False, "error": "Order is cancelled."}), 400
+        if bill["payment_method"] != "razorpay":
+            return jsonify({"ok": False, "error": "Order does not use Razorpay."}), 400
+        if bill["payment_status"] == "paid":
+            return jsonify({"ok": True, "already_paid": True})
+
+        cfg = payments.get_razorpay_config()
+        if not cfg["configured"]:
+            return jsonify({"ok": False, "error": cfg["error"]}), 400
+
+        payload = request.get_json(silent=True) or request.form
+        submitted_order_id = (payload.get("razorpay_order_id") or "").strip()
+        payment_id = (payload.get("razorpay_payment_id") or "").strip()
+        signature = (payload.get("razorpay_signature") or "").strip()
+
+        saved_order_id = bill["razorpay_order_id"] or ""
+        if not saved_order_id or submitted_order_id != saved_order_id:
+            return jsonify(
+                {"ok": False, "error": "Order ID mismatch. Payment was NOT marked paid."}
+            ), 400
+
+        if not payments.verify_razorpay_signature(
+            saved_order_id, payment_id, signature, cfg["key_secret"]
+        ):
+            return jsonify(
+                {"ok": False, "error": "Payment signature verification failed. Order remains unpaid."}
+            ), 400
+
+        now_iso = datetime.now().isoformat(timespec="seconds")
+        with transaction(con):
+            con.execute(
+                """UPDATE bills
+                   SET payment_status='paid', razorpay_payment_id=?, paid_at=?
+                   WHERE id=? AND customer_id=? AND payment_status!='paid'""",
+                (payment_id, now_iso, bill_id, cid),
+            )
+        return jsonify({"ok": True, "payment_status": "paid", "payment_id": payment_id})
+
+    @application.route("/my-orders/<int:bill_id>/download")
+    @customer_required
+    def download_customer_bill(bill_id: int):
+        con = get_db()
+        cid = g.user["customer_id"]
+        bill = con.execute(
+            """SELECT id, day, customer_id, customer_name, subtotal,
+                      discount_type, discount_value, discount_amount,
+                      taxable_amount, tax_percent, tax_amount, total,
+                      status, order_source, fulfillment_type,
+                      order_status, payment_method, payment_status,
+                      delivery_address, delivery_phone, order_notes,
+                      razorpay_payment_id, paid_at, offer_saving, created_at
+               FROM bills
+               WHERE id = ? AND customer_id = ?""",
+            (bill_id, cid),
+        ).fetchone()
+        if bill is None:
+            abort(404, description="Order not found.")
+        items = con.execute(
+            """SELECT product_name, qty, unit_price, line_subtotal,
+                      offer_name, offer_saving
+               FROM bill_items
+               WHERE bill_id = ?
+               ORDER BY id ASC""",
+            (bill_id,),
+        ).fetchall()
+        html = render_template(
+            "customer_bill_download.html",
+            bill=bill,
+            items=items,
+            item_count=sum(i["qty"] for i in items),
+        )
+        return Response(
+            html,
+            mimetype="text/html; charset=utf-8",
+            headers={
+                "Content-Disposition": f'attachment; filename="saranya-bakery-bill-{bill_id}.html"',
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
+
+    @application.route("/customer/account")
+    @customer_required
+    def customer_account():
+        con = get_db()
+        settings = get_settings(con)
+        cid = g.user["customer_id"]
+        summary = get_customer_summary(con, cid, settings)
+        if summary is None:
+            abort(404, description="Customer profile not found.")
+        my_bills = con.execute(
+            """SELECT id, day, total, status, order_source, fulfillment_type,
+                      order_status, payment_status, offer_saving, created_at
+               FROM bills
+               WHERE customer_id = ?
+               ORDER BY id DESC
+               LIMIT 50""",
+            (cid,),
+        ).fetchall()
+        return render_template(
+            "customer_account.html",
+            customer=summary,
+            my_bills=my_bills,
+            settings=settings,
+        )
 
     @application.route("/account/password", methods=["GET", "POST"])
     @login_required
     def change_password():
         con = get_db()
+        user_row = get_current_user_row(con)
+        back_url = url_for("billing") if user_row["role"] == "owner" else url_for("customer_account")
         if request.method == "POST":
-            current_pw = request.form.get("current_password", "")
-            new_pw = request.form.get("new_password", "")
-            confirm_pw = request.form.get("confirm_password", "")
-            user = con.execute(
-                "SELECT id, username, password_hash FROM users WHERE id=?",
-                (session["user_id"],),
-            ).fetchone()
-            if not user or not check_password_hash(user["password_hash"], current_pw):
-                flash("Current password is incorrect.", "error")
-            elif len(new_pw) < 6:
-                flash("New password must be at least 6 characters.", "error")
-            elif new_pw != confirm_pw:
-                flash("New passwords do not match.", "error")
+            action = request.form.get("action", "password")
+            if action == "email":
+                email_val, email_ok = parse_email(request.form.get("email", ""))
+                if not email_ok:
+                    flash("Please enter a valid email address.", "error")
+                elif user_row["role"] == "customer" and not email_val:
+                    flash("Customer accounts require a valid email address.", "error")
+                else:
+                    try:
+                        with transaction(con):
+                            con.execute(
+                                "UPDATE users SET email=? WHERE id=?",
+                                (email_val, user_row["id"]),
+                            )
+                            if user_row["customer_id"]:
+                                con.execute(
+                                    "UPDATE customers SET email=? WHERE id=?",
+                                    (email_val, user_row["customer_id"]),
+                                )
+                    except sqlite3.IntegrityError:
+                        flash("That email address is already used by another account.", "error")
+                    else:
+                        flash("Recovery email updated.", "success")
+                        return redirect(url_for("change_password"))
             else:
-                with transaction(con):
-                    con.execute(
-                        "UPDATE users SET password_hash=? WHERE id=?",
-                        (generate_password_hash(new_pw), user["id"]),
-                    )
-                uid, uname = user["id"], user["username"]
-                session.clear()
-                session["user_id"] = uid
-                session["username"] = uname
-                get_csrf_token()
-                flash("Password updated successfully.", "success")
-                return redirect(url_for("billing"))
+                current_pw = request.form.get("current_password", "")
+                new_pw = request.form.get("new_password", "")
+                confirm_pw = request.form.get("confirm_password", "")
+                user = con.execute(
+                    "SELECT id, username, role, email, customer_id, password_hash FROM users WHERE id=?",
+                    (user_row["id"],),
+                ).fetchone()
+                if not user or not check_password_hash(user["password_hash"], current_pw):
+                    flash("Current password is incorrect.", "error")
+                elif len(new_pw) < 6:
+                    flash("New password must be at least 6 characters.", "error")
+                elif new_pw != confirm_pw:
+                    flash("New passwords do not match.", "error")
+                else:
+                    with transaction(con):
+                        con.execute(
+                            "UPDATE users SET password_hash=? WHERE id=?",
+                            (generate_password_hash(new_pw), user["id"]),
+                        )
+                    set_user_session(user)
+                    flash("Password updated successfully.", "success")
+                    return redirect(back_url)
 
-        return render_template("password.html")
+        return render_template(
+            "password.html",
+            back_url=back_url,
+            user_email=user_row["email"] or "",
+        )
 
     @application.post("/logout")
     @login_required
     def logout():
+        role = g.user["role"] if getattr(g, "user", None) else session.get("role")
         session.clear()
         get_csrf_token()
         flash("You have been signed out.", "info")
-        return redirect(url_for("login"))
+        return redirect(url_for("customer_login") if role == "customer" else url_for("login"))
 
     @application.route("/", methods=["GET", "POST"])
-    @login_required
+    @owner_required
     def billing():
         con = get_db()
-        products_list = con.execute(
+        settings = get_settings(con)
+        today_iso = date.today().isoformat()
+        all_products = con.execute(
             "SELECT * FROM products ORDER BY name COLLATE NOCASE"
         ).fetchall()
+        products_list = [
+            p
+            for p in all_products
+            if (not p["available_from"] or p["available_from"] <= today_iso)
+            and (not p["available_to"] or p["available_to"] >= today_iso)
+        ]
+        customers_list = con.execute(
+            "SELECT id, name, phone FROM customers ORDER BY name COLLATE NOCASE"
+        ).fetchall()
+        cust_tiers = {}
+        for c_row in customers_list:
+            csum = get_customer_summary(con, c_row["id"], settings)
+            if csum:
+                cust_tiers[c_row["id"]] = csum["category"]
+        solemn = is_solemn_day(con, today_iso)
+        active_offers = (
+            []
+            if solemn
+            else con.execute(
+                """SELECT o.*, p.name AS product_name, pb.name AS combo_product_name
+                   FROM offers o
+                   LEFT JOIN products p ON p.id = o.product_id
+                   LEFT JOIN products pb ON pb.id = o.combo_product_id
+                   WHERE o.is_active = 1 AND o.start_date <= ? AND o.end_date >= ?
+                   ORDER BY o.star_only DESC, o.id DESC""",
+                (today_iso, today_iso),
+            ).fetchall()
+        )
 
         if request.method == "POST":
             idem_key = (request.form.get("idempotency_key") or "").strip() or None
@@ -574,6 +2559,23 @@ def create_app() -> Flask:
                 if existing:
                     flash(f"Bill #{existing['id']} was already saved.", "info")
                     return redirect(url_for("view_bill", bill_id=existing["id"]))
+
+            raw_customer_id = (request.form.get("customer_id") or "").strip()
+            selected_customer_id = None
+            selected_customer_name = None
+            if raw_customer_id:
+                parsed_cid = parse_non_negative_int(raw_customer_id)
+                if parsed_cid is None or parsed_cid <= 0:
+                    flash("Please choose a valid customer or Walk-in customer.", "error")
+                    return redirect(url_for("billing"))
+                cust_row = con.execute(
+                    "SELECT id, name FROM customers WHERE id=?", (parsed_cid,)
+                ).fetchone()
+                if cust_row is None:
+                    flash("Selected customer was not found.", "error")
+                    return redirect(url_for("billing"))
+                selected_customer_id = cust_row["id"]
+                selected_customer_name = cust_row["name"]
 
             discount_type = request.form.get("discount_type", "percent").strip()
             discount_raw = request.form.get("discount_value", "0").strip() or "0"
@@ -591,6 +2593,27 @@ def create_app() -> Flask:
             if tax_percent is None or tax_percent > HUNDRED:
                 flash("Tax must be a valid percentage between 0 and 100.", "error")
                 return redirect(url_for("billing"))
+
+            selected_customer_is_star = False
+            if selected_customer_id is not None:
+                csum = get_customer_summary(con, selected_customer_id, settings)
+                selected_customer_is_star = bool(csum and csum["category"] == "Star")
+
+            # Server-side Star-only check: reject any forged star-only offer request.
+            requested_star_offer = (request.form.get("require_star_offer_id") or "").strip()
+            if requested_star_offer:
+                req_oid = parse_non_negative_int(requested_star_offer)
+                req_offer = (
+                    con.execute("SELECT name, star_only FROM offers WHERE id=?", (req_oid,)).fetchone()
+                    if req_oid
+                    else None
+                )
+                if req_offer and req_offer["star_only"] and not selected_customer_is_star:
+                    flash(
+                        f"Offer '{req_offer['name']}' is only for Star (Gold) customers.",
+                        "error",
+                    )
+                    return redirect(url_for("billing"))
 
             picked = []
             for p in products_list:
@@ -610,15 +2633,30 @@ def create_app() -> Flask:
                 if qty > 0:
                     picked.append((p, qty))
 
-            try:
-                summary = calculate_bill(picked, discount_type, discount_value, tax_percent)
-            except ValueError as err:
-                flash(str(err), "error")
-                return redirect(url_for("billing"))
-
             now = datetime.now()
             day_iso = now.date().isoformat()
             created_at = now.isoformat(timespec="seconds")
+
+            offer_res = compute_auto_offers(
+                con,
+                [(dict(p), q) for p, q in picked],
+                customer_is_star=selected_customer_is_star,
+                day_iso=day_iso,
+                allow_stacking=bool(settings.get("allow_offer_stacking", 0)),
+            )
+
+            try:
+                summary = calculate_bill(
+                    picked,
+                    discount_type,
+                    discount_value,
+                    tax_percent,
+                    item_offer_savings=offer_res["item_savings"],
+                    item_offer_names=offer_res["item_offer_names"],
+                )
+            except ValueError as err:
+                flash(str(err), "error")
+                return redirect(url_for("billing"))
 
             try:
                 with transaction(con):
@@ -642,12 +2680,18 @@ def create_app() -> Flask:
 
                     bill_cur = con.execute(
                         """INSERT INTO bills(
-                            day, subtotal, discount_type, discount_value, discount_amount,
-                            taxable_amount, tax_percent, tax_amount, total, idempotency_key, created_at
-                        ) VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+                            day, customer_id, customer_name, subtotal, offer_saving,
+                            applied_offers_json, discount_type, discount_value,
+                            discount_amount, taxable_amount, tax_percent, tax_amount,
+                            total, idempotency_key, created_at
+                        ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                         (
                             day_iso,
+                            selected_customer_id,
+                            selected_customer_name,
                             float(summary["subtotal"]),
+                            float(summary["offer_saving"]),
+                            json.dumps(offer_res["applied"]) if offer_res["applied"] else None,
                             summary["discount_type"],
                             float(summary["discount_value"]),
                             float(summary["discount_amount"]),
@@ -665,8 +2709,9 @@ def create_app() -> Flask:
                         con.execute(
                             """INSERT INTO bill_items(
                                 bill_id, product_id, product_name, qty, unit_cost, unit_price,
-                                line_subtotal, line_discount, line_sales, line_tax, line_cost
-                            ) VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+                                line_subtotal, offer_name, offer_saving, line_discount,
+                                line_sales, line_tax, line_cost
+                            ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                             (
                                 bill_id,
                                 item["product_id"],
@@ -675,6 +2720,8 @@ def create_app() -> Flask:
                                 float(item["unit_cost"]),
                                 float(item["unit_price"]),
                                 float(item["line_subtotal"]),
+                                item["offer_name"],
+                                float(item["line_offer_saving"]),
                                 float(item["line_discount"]),
                                 float(item["line_sales"]),
                                 float(item["line_tax"]),
@@ -698,36 +2745,105 @@ def create_app() -> Flask:
                 flash("Could not save bill. Please try again.", "error")
                 return redirect(url_for("billing"))
 
-            flash(f"Bill #{bill_id} saved. Total {format_inr(summary['total'])}.", "success")
+            session["celebrate_bill_id"] = bill_id
+            msg = f"Bill #{bill_id} saved. Total {format_inr(summary['total'])}."
+            if summary["offer_saving"] > ZERO:
+                msg += f" (Offers saved {format_inr(summary['offer_saving'])}.)"
+            flash(msg, "success")
+            for warn in offer_res["below_cost_warnings"]:
+                flash(f"Below-cost warning: {warn}", "error")
             return redirect(url_for("view_bill", bill_id=bill_id))
 
         return render_template(
             "billing.html",
             products=products_list,
+            customers=customers_list,
+            cust_tiers=cust_tiers,
+            active_offers=active_offers,
+            solemn=solemn,
             idempotency_key=secrets.token_urlsafe(16),
         )
 
     @application.route("/bills")
-    @login_required
+    @owner_required
     def bills():
         con = get_db()
+        settings = get_settings(con)
+        bulk_min = int(settings["bulk_min_items"])
         per_page = 20
         page = parse_non_negative_int(request.args.get("page")) or 1
         if page < 1:
             page = 1
-        day_param = request.args.get("day", "").strip()
-        if day_param:
-            day_filter, valid = parse_iso_day(day_param)
-            if not valid:
-                flash("Invalid date filter; showing all recent bills.", "error")
-                day_filter = ""
-        else:
-            day_filter = ""
 
-        where_sql = "WHERE b.day = ?" if day_filter else ""
-        params: tuple = (day_filter,) if day_filter else ()
+        # Support legacy single ?day= plus new ?from= and ?to=
+        day_param = request.args.get("day", "").strip()
+        from_param = request.args.get("from", "").strip()
+        to_param = request.args.get("to", "").strip()
+        if day_param and not from_param and not to_param:
+            day_clean, valid = parse_iso_day(day_param)
+            if valid:
+                from_param = to_param = day_clean
+            else:
+                flash("Invalid date filter; showing all recent orders.", "error")
+
+        from_day = ""
+        to_day = ""
+        if from_param:
+            from_clean, valid = parse_iso_day(from_param)
+            if valid:
+                from_day = from_clean
+            else:
+                flash("Invalid 'From' date ignored.", "error")
+        if to_param:
+            to_clean, valid = parse_iso_day(to_param)
+            if valid:
+                to_day = to_clean
+            else:
+                flash("Invalid 'To' date ignored.", "error")
+        if from_day and to_day and from_day > to_day:
+            from_day, to_day = to_day, from_day
+
+        customer_filter = request.args.get("customer", "all").strip() or "all"
+        order_type = request.args.get("type", "all").strip().lower() or "all"
+        if order_type not in ("all", "bulk", "regular"):
+            order_type = "all"
+
+        where_clauses = []
+        where_params: list = []
+        if from_day:
+            where_clauses.append("b.day >= ?")
+            where_params.append(from_day)
+        if to_day:
+            where_clauses.append("b.day <= ?")
+            where_params.append(to_day)
+        if customer_filter == "walkin":
+            where_clauses.append("b.customer_id IS NULL")
+        elif customer_filter != "all":
+            cid = parse_non_negative_int(customer_filter)
+            if cid and cid > 0:
+                where_clauses.append("b.customer_id = ?")
+                where_params.append(cid)
+            else:
+                customer_filter = "all"
+
+        where_sql = f"WHERE {' AND '.join(where_clauses)}" if where_clauses else ""
+        having_sql = ""
+        having_params: list = []
+        if order_type == "bulk":
+            having_sql = "HAVING COALESCE(SUM(bi.qty), 0) >= ?"
+            having_params.append(bulk_min)
+        elif order_type == "regular":
+            having_sql = "HAVING COALESCE(SUM(bi.qty), 0) < ?"
+            having_params.append(bulk_min)
+
+        inner_sql = (
+            f"SELECT b.*, COALESCE(SUM(bi.qty), 0) AS item_count "
+            f"FROM bills b LEFT JOIN bill_items bi ON bi.bill_id = b.id "
+            f"{where_sql} GROUP BY b.id {having_sql}"
+        )
+        all_params = (*where_params, *having_params)
         total_count = con.execute(
-            f"SELECT COUNT(*) FROM bills b {where_sql}", params
+            f"SELECT COUNT(*) FROM ({inner_sql})", all_params
         ).fetchone()[0]
         total_pages = max(1, (total_count + per_page - 1) // per_page)
         if page > total_pages:
@@ -735,38 +2851,876 @@ def create_app() -> Flask:
         offset = (page - 1) * per_page
 
         rows = con.execute(
-            f"""SELECT b.*, COALESCE(SUM(bi.qty), 0) AS item_count
-                FROM bills b
-                LEFT JOIN bill_items bi ON bi.bill_id = b.id
-                {where_sql}
-                GROUP BY b.id
-                ORDER BY b.id DESC
-                LIMIT ? OFFSET ?""",
-            (*params, per_page, offset),
+            f"{inner_sql} ORDER BY b.id DESC LIMIT ? OFFSET ?",
+            (*all_params, per_page, offset),
         ).fetchall()
+
+        customers_list = con.execute(
+            "SELECT id, name, phone FROM customers ORDER BY name COLLATE NOCASE"
+        ).fetchall()
+
         return render_template(
             "bills.html",
             bills=rows,
-            day=day_filter,
+            customers=customers_list,
+            customer_filter=customer_filter,
+            from_day=from_day,
+            to_day=to_day,
+            order_type=order_type,
+            bulk_min_items=bulk_min,
             page=page,
             total_pages=total_pages,
             total_count=total_count,
         )
 
+    @application.route("/admin/orders")
+    @owner_required
+    def admin_orders():
+        con = get_db()
+        settings = get_settings(con)
+        bulk_min = int(settings["bulk_min_items"])
+
+        status_filter = request.args.get("status", "all").strip().lower()
+        if status_filter not in ("all", "new", "preparing", "ready", "delivered", "cancelled"):
+            status_filter = "all"
+        fulfill_filter = request.args.get("fulfillment", "all").strip().lower()
+        if fulfill_filter not in ("all", "pickup", "delivery"):
+            fulfill_filter = "all"
+        pay_filter = request.args.get("payment_status", "all").strip().lower()
+        if pay_filter not in ("all", "unpaid", "paid", "cash_on_pickup", "refunded"):
+            pay_filter = "all"
+        from_raw = request.args.get("from", "").strip()
+        to_raw = request.args.get("to", "").strip()
+        from_day = ""
+        to_day = ""
+        if from_raw:
+            parsed, ok = parse_iso_day(from_raw)
+            if ok:
+                from_day = parsed
+        if to_raw:
+            parsed, ok = parse_iso_day(to_raw)
+            if ok:
+                to_day = parsed
+
+        # Summary counts across all online orders (ignores active filters)
+        count_rows = con.execute(
+            "SELECT order_status, COUNT(*) AS cnt FROM bills "
+            "WHERE order_source = 'online' GROUP BY order_status"
+        ).fetchall()
+        status_counts = {k: 0 for k in ("new", "preparing", "ready", "delivered", "cancelled")}
+        for cr in count_rows:
+            if cr["order_status"] in status_counts:
+                status_counts[cr["order_status"]] = int(cr["cnt"])
+
+        where = ["b.order_source = 'online'"]
+        params: list = []
+        if status_filter != "all":
+            where.append("b.order_status = ?")
+            params.append(status_filter)
+        if fulfill_filter != "all":
+            where.append("b.fulfillment_type = ?")
+            params.append(fulfill_filter)
+        if pay_filter != "all":
+            where.append("b.payment_status = ?")
+            params.append(pay_filter)
+        if from_day:
+            where.append("b.day >= ?")
+            params.append(from_day)
+        if to_day:
+            where.append("b.day <= ?")
+            params.append(to_day)
+
+        where_sql = " AND ".join(where)
+        rows = con.execute(
+            f"""SELECT b.*, c.phone AS customer_phone, c.email AS customer_email,
+                       COALESCE(SUM(bi.qty), 0) AS item_count
+                FROM bills b
+                LEFT JOIN customers c ON c.id = b.customer_id
+                LEFT JOIN bill_items bi ON bi.bill_id = b.id
+                WHERE {where_sql}
+                GROUP BY b.id
+                ORDER BY
+                    CASE b.order_status
+                        WHEN 'new' THEN 1
+                        WHEN 'preparing' THEN 2
+                        WHEN 'ready' THEN 3
+                        WHEN 'delivered' THEN 4
+                        ELSE 5
+                    END ASC,
+                    b.id DESC
+                LIMIT 200""",
+            params,
+        ).fetchall()
+
+        orders = []
+        for r in rows:
+            d = dict(r)
+            d["allowed_next"] = ORDER_STATUS_TRANSITIONS.get(d["order_status"], ())
+            d["is_bulk"] = int(d["item_count"]) >= bulk_min
+            row_items = con.execute(
+                "SELECT product_name, qty, line_subtotal FROM bill_items WHERE bill_id=? ORDER BY id ASC",
+                (d["id"],),
+            ).fetchall()
+            d["whatsapp_url"] = build_whatsapp_share_url(
+                d, row_items, application.config["BAKERY_NAME"], d.get("delivery_phone") or d.get("customer_phone")
+            )
+            orders.append(d)
+
+        return render_template(
+            "admin_orders.html",
+            orders=orders,
+            status_counts=status_counts,
+            status_filter=status_filter,
+            fulfill_filter=fulfill_filter,
+            pay_filter=pay_filter,
+            from_day=from_day,
+            to_day=to_day,
+            bulk_min_items=bulk_min,
+            transitions=ORDER_STATUS_TRANSITIONS,
+        )
+
+    @application.post("/admin/orders/<int:bill_id>/status")
+    @owner_required
+    def update_online_order_status(bill_id: int):
+        con = get_db()
+        new_status = request.form.get("new_status", "").strip().lower()
+        reason = request.form.get("reason", "").strip()[:200]
+        return_to = safe_next_url(request.form.get("next"), url_for("admin_orders"))
+
+        if new_status not in ORDER_STATUS_TRANSITIONS:
+            flash("Invalid order status selected.", "error")
+            return redirect(return_to)
+
+        now_iso = datetime.now().isoformat(timespec="seconds")
+        restored_items = 0
+        was_paid_on_cancel = False
+
+        with transaction(con):
+            bill = con.execute(
+                "SELECT id, order_source, order_status, status, payment_status "
+                "FROM bills WHERE id=?",
+                (bill_id,),
+            ).fetchone()
+            if bill is None:
+                abort(404, description="Order not found.")
+            if bill["order_source"] != "online":
+                flash(f"Bill #{bill_id} is an in-store bill, not an online order.", "error")
+                return redirect(return_to)
+
+            current_status = bill["order_status"]
+            allowed = ORDER_STATUS_TRANSITIONS.get(current_status, ())
+            if new_status not in allowed:
+                flash(
+                    f"Order #{bill_id} cannot move from "
+                    f"{ORDER_STATUS_LABELS.get(current_status, current_status)} to "
+                    f"{ORDER_STATUS_LABELS.get(new_status, new_status)}.",
+                    "error",
+                )
+                return redirect(return_to)
+
+            if new_status == "cancelled":
+                cur = con.execute(
+                    """UPDATE bills
+                       SET status='voided', order_status='cancelled',
+                           voided_at=?, void_reason=?
+                       WHERE id=? AND status='active' AND order_status != 'cancelled'""",
+                    (now_iso, reason or "Cancelled by owner", bill_id),
+                )
+                if cur.rowcount != 1:
+                    flash(f"Order #{bill_id} is already cancelled.", "info")
+                    return redirect(return_to)
+                items = con.execute(
+                    "SELECT product_id, qty FROM bill_items WHERE bill_id=?", (bill_id,)
+                ).fetchall()
+                for item in items:
+                    if item["product_id"] is not None:
+                        upd = con.execute(
+                            "UPDATE products SET stock = stock + ? WHERE id = ?",
+                            (item["qty"], item["product_id"]),
+                        )
+                        if upd.rowcount == 1:
+                            restored_items += int(item["qty"])
+                was_paid_on_cancel = bill["payment_status"] == "paid"
+            else:
+                cur = con.execute(
+                    "UPDATE bills SET order_status=? "
+                    "WHERE id=? AND order_status=? AND status='active'",
+                    (new_status, bill_id, current_status),
+                )
+                if cur.rowcount != 1:
+                    flash(f"Order #{bill_id} status changed already — please refresh.", "info")
+                    return redirect(return_to)
+
+        if new_status == "cancelled":
+            msg = (
+                f"Order #{bill_id} cancelled. Restored {restored_items} item"
+                f"{'s' if restored_items != 1 else ''} to stock and excluded from reports."
+            )
+            if was_paid_on_cancel:
+                msg += " Payment was received earlier — handle refund manually if needed."
+            flash(msg, "success")
+        else:
+            flash(
+                f"Order #{bill_id} marked as {ORDER_STATUS_LABELS[new_status]}.",
+                "success",
+            )
+        return redirect(return_to)
+
+    @application.post("/admin/orders/<int:bill_id>/mark-paid")
+    @owner_required
+    def mark_cash_order_paid(bill_id: int):
+        con = get_db()
+        return_to = safe_next_url(request.form.get("next"), url_for("admin_orders"))
+        now_iso = datetime.now().isoformat(timespec="seconds")
+
+        with transaction(con):
+            bill = con.execute(
+                "SELECT id, order_source, status, order_status, payment_method, payment_status "
+                "FROM bills WHERE id=?",
+                (bill_id,),
+            ).fetchone()
+            if bill is None:
+                abort(404, description="Order not found.")
+            if bill["status"] != "active" or bill["order_status"] == "cancelled":
+                flash(f"Order #{bill_id} is cancelled and cannot be marked paid.", "error")
+                return redirect(return_to)
+            if bill["payment_method"] != "cash_on_pickup":
+                flash(
+                    "Only cash-on-pickup orders can be marked paid manually. "
+                    "Razorpay payments are marked paid only after server signature verification.",
+                    "error",
+                )
+                return redirect(return_to)
+            if bill["payment_status"] == "paid":
+                flash(f"Order #{bill_id} is already marked paid.", "info")
+                return redirect(return_to)
+            con.execute(
+                "UPDATE bills SET payment_status='paid', paid_at=? "
+                "WHERE id=? AND payment_method='cash_on_pickup' AND payment_status!='paid'",
+                (now_iso, bill_id),
+            )
+
+        flash(f"Order #{bill_id} marked as paid (cash received).", "success")
+        return redirect(return_to)
+
+    @application.post("/admin/orders/<int:bill_id>/email")
+    @owner_required
+    def email_customer_bill(bill_id: int):
+        con = get_db()
+        return_to = safe_next_url(request.form.get("next"), url_for("view_bill", bill_id=bill_id))
+        bill = con.execute(
+            """SELECT b.id, b.day, b.customer_id, b.customer_name, b.subtotal,
+                      b.discount_type, b.discount_value, b.discount_amount,
+                      b.taxable_amount, b.tax_percent, b.tax_amount, b.total,
+                      b.status, b.order_source, b.fulfillment_type,
+                      b.order_status, b.payment_method, b.payment_status,
+                      b.delivery_address, b.delivery_phone, b.order_notes,
+                      b.razorpay_payment_id, b.paid_at, b.offer_saving, b.created_at,
+                      c.email AS customer_email
+               FROM bills b
+               LEFT JOIN customers c ON c.id = b.customer_id
+               WHERE b.id = ?""",
+            (bill_id,),
+        ).fetchone()
+        if bill is None:
+            abort(404, description="Bill not found.")
+
+        raw_email = (request.form.get("recipient_email") or bill["customer_email"] or "").strip()
+        recipient, email_ok = parse_email(raw_email)
+        if not recipient or not email_ok:
+            flash("Enter a valid customer email address before sending.", "error")
+            return redirect(return_to)
+
+        # Explicitly omit unit_cost / line_cost from emailed receipt!
+        items = con.execute(
+            """SELECT product_name, qty, unit_price, line_subtotal,
+                      offer_name, offer_saving
+               FROM bill_items
+               WHERE bill_id = ?
+               ORDER BY id ASC""",
+            (bill_id,),
+        ).fetchall()
+
+        bakery_name = application.config["BAKERY_NAME"]
+        bakery_caption = application.config["BAKERY_CAPTION"]
+        subject = f"{bakery_name} — Your Bill #{bill_id} ({format_inr(bill['total'])})"
+        text_body = build_plain_text_receipt(bill, items, bakery_name, bakery_caption)
+        html_body = render_template(
+            "customer_bill_download.html",
+            bill=bill,
+            items=items,
+            item_count=sum(i["qty"] for i in items),
+        )
+
+        ok, info = mailer.send_email(recipient, subject, text_body, html_body=html_body)
+        now_iso = datetime.now().isoformat(timespec="seconds")
+        with transaction(con):
+            if ok:
+                con.execute(
+                    "UPDATE bills SET emailed_at=?, email_error=NULL WHERE id=?",
+                    (now_iso, bill_id),
+                )
+            else:
+                con.execute(
+                    "UPDATE bills SET email_error=? WHERE id=?",
+                    (str(info)[:250], bill_id),
+                )
+
+        if ok:
+            flash(f"Bill #{bill_id} emailed to {recipient}.", "success")
+        else:
+            flash(f"Could not send email: {info}", "error")
+        return redirect(return_to)
+
     @application.route("/bills/<int:bill_id>")
-    @login_required
+    @owner_required
     def view_bill(bill_id: int):
         con = get_db()
-        bill = con.execute("SELECT * FROM bills WHERE id=?", (bill_id,)).fetchone()
+        settings = get_settings(con)
+        bill = con.execute(
+            """SELECT b.*, c.phone AS customer_phone, c.email AS customer_email
+               FROM bills b
+               LEFT JOIN customers c ON c.id = b.customer_id
+               WHERE b.id=?""",
+            (bill_id,),
+        ).fetchone()
         if bill is None:
             abort(404, description="Bill not found.")
         items = con.execute(
             "SELECT * FROM bill_items WHERE bill_id=? ORDER BY id ASC", (bill_id,)
         ).fetchall()
-        return render_template("bill_print.html", bill=bill, items=items)
+        item_count = sum(i["qty"] for i in items)
+        is_bulk = item_count >= int(settings["bulk_min_items"])
+        celebrate = session.pop("celebrate_bill_id", None) == bill_id
+        allowed_next = (
+            ORDER_STATUS_TRANSITIONS.get(bill["order_status"], ())
+            if bill["order_source"] == "online"
+            else ()
+        )
+        share_phone = bill["delivery_phone"] or bill["customer_phone"]
+        whatsapp_url = build_whatsapp_share_url(
+            bill, items, application.config["BAKERY_NAME"], share_phone
+        )
+        return render_template(
+            "bill_print.html",
+            bill=bill,
+            items=items,
+            item_count=item_count,
+            is_bulk=is_bulk,
+            celebrate=celebrate,
+            allowed_next=allowed_next,
+            whatsapp_url=whatsapp_url,
+            smtp_ready=mailer.is_smtp_configured(),
+        )
+
+    @application.route("/customers", methods=["GET", "POST"])
+    @owner_required
+    def customers():
+        con = get_db()
+        settings = get_settings(con)
+        if request.method == "POST":
+            name = request.form.get("name", "").strip()
+            phone, phone_ok = parse_phone(request.form.get("phone"))
+            if not name:
+                flash("Enter a customer name.", "error")
+            elif not phone_ok:
+                flash("Enter a valid phone number (7–15 digits) or leave it blank.", "error")
+            else:
+                try:
+                    with transaction(con):
+                        con.execute(
+                            "INSERT INTO customers(name, phone, created_at) VALUES(?,?,?)",
+                            (name, phone, datetime.now().isoformat(timespec="seconds")),
+                        )
+                    flash(f"Added customer {name}.", "success")
+                except sqlite3.IntegrityError:
+                    flash(f"Phone number {phone} is already registered to another customer.", "error")
+            return redirect(url_for("customers"))
+
+        q = request.args.get("q", "").strip().lower()
+        cat_filter = request.args.get("category", "all").strip() or "all"
+        raw_customers = con.execute(
+            "SELECT id FROM customers ORDER BY name COLLATE NOCASE"
+        ).fetchall()
+
+        enriched = []
+        counts = {"Star": 0, "Regular": 0, "Normal": 0}
+        for row in raw_customers:
+            summary = get_customer_summary(con, row["id"], settings)
+            if not summary:
+                continue
+            counts[summary["category"]] += 1
+            if q and q not in summary["name"].lower() and q not in (summary["phone"] or "").lower():
+                continue
+            if cat_filter in ("Star", "Regular", "Normal") and summary["category"] != cat_filter:
+                continue
+            enriched.append(summary)
+
+        # Sort Star first, then Regular, then Normal, then by name
+        tier_rank = {"Star": 0, "Regular": 1, "Normal": 2}
+        enriched.sort(key=lambda c: (tier_rank.get(c["category"], 9), -c["window_spent"], c["name"].lower()))
+
+        return render_template(
+            "customers.html",
+            customers=enriched,
+            counts=counts,
+            settings=settings,
+            q=request.args.get("q", "").strip(),
+            cat_filter=cat_filter,
+        )
+
+    @application.route("/customers/<int:cid>")
+    @owner_required
+    def customer_detail(cid: int):
+        con = get_db()
+        settings = get_settings(con)
+        customer = get_customer_summary(con, cid, settings)
+        if customer is None:
+            abort(404, description="Customer not found.")
+
+        bulk_min = int(settings["bulk_min_items"])
+        from_day = ""
+        to_day = ""
+        if request.args.get("from", "").strip():
+            d, ok = parse_iso_day(request.args.get("from"))
+            if ok:
+                from_day = d
+        if request.args.get("to", "").strip():
+            d, ok = parse_iso_day(request.args.get("to"))
+            if ok:
+                to_day = d
+        if from_day and to_day and from_day > to_day:
+            from_day, to_day = to_day, from_day
+
+        order_type = request.args.get("type", "all").strip().lower() or "all"
+        if order_type not in ("all", "bulk", "regular"):
+            order_type = "all"
+
+        where_clauses = ["b.customer_id = ?"]
+        where_params: list = [cid]
+        if from_day:
+            where_clauses.append("b.day >= ?")
+            where_params.append(from_day)
+        if to_day:
+            where_clauses.append("b.day <= ?")
+            where_params.append(to_day)
+
+        having_sql = ""
+        having_params: list = []
+        if order_type == "bulk":
+            having_sql = "HAVING COALESCE(SUM(bi.qty), 0) >= ?"
+            having_params.append(bulk_min)
+        elif order_type == "regular":
+            having_sql = "HAVING COALESCE(SUM(bi.qty), 0) < ?"
+            having_params.append(bulk_min)
+
+        orders = con.execute(
+            f"""SELECT b.*, COALESCE(SUM(bi.qty), 0) AS item_count
+                FROM bills b
+                LEFT JOIN bill_items bi ON bi.bill_id = b.id
+                WHERE {' AND '.join(where_clauses)}
+                GROUP BY b.id
+                {having_sql}
+                ORDER BY b.day DESC, b.id DESC""",
+            (*where_params, *having_params),
+        ).fetchall()
+
+        return render_template(
+            "customer_detail.html",
+            customer=customer,
+            orders=orders,
+            settings=settings,
+            bulk_min_items=bulk_min,
+            from_day=from_day,
+            to_day=to_day,
+            order_type=order_type,
+        )
+
+    @application.route("/customers/<int:cid>/edit", methods=["GET", "POST"])
+    @owner_required
+    def edit_customer(cid: int):
+        con = get_db()
+        customer = con.execute("SELECT * FROM customers WHERE id=?", (cid,)).fetchone()
+        if customer is None:
+            abort(404, description="Customer not found.")
+
+        if request.method == "POST":
+            name = request.form.get("name", "").strip()
+            phone, phone_ok = parse_phone(request.form.get("phone"))
+            if not name:
+                flash("Enter a customer name.", "error")
+            elif not phone_ok:
+                flash("Enter a valid phone number (7–15 digits) or leave it blank.", "error")
+            else:
+                try:
+                    with transaction(con):
+                        con.execute(
+                            "UPDATE customers SET name=?, phone=? WHERE id=?",
+                            (name, phone, cid),
+                        )
+                    flash(f"Updated customer {name}. Past bills keep their original name snapshot.", "success")
+                    return redirect(url_for("customer_detail", cid=cid))
+                except sqlite3.IntegrityError:
+                    flash(f"Phone number {phone} is already registered to another customer.", "error")
+            return render_template(
+                "customer_edit.html",
+                customer={"id": cid, "name": name, "phone": request.form.get("phone", "")},
+            )
+
+        return render_template("customer_edit.html", customer=customer)
+
+    @application.post("/customers/<int:cid>/delete")
+    @owner_required
+    def delete_customer(cid: int):
+        con = get_db()
+        customer = con.execute("SELECT * FROM customers WHERE id=?", (cid,)).fetchone()
+        if customer is None:
+            abort(404, description="Customer not found.")
+        with transaction(con):
+            con.execute("DELETE FROM customers WHERE id=?", (cid,))
+        flash(
+            f"Deleted customer {customer['name']}. Past bills stay unchanged.",
+            "success",
+        )
+        return redirect(url_for("customers"))
+
+    @application.route("/settings", methods=["GET", "POST"])
+    @owner_required
+    def settings_page():
+        con = get_db()
+        current = get_settings(con)
+        if request.method == "POST":
+            form_kind = request.form.get("form_kind", "loyalty").strip()
+
+            if form_kind == "theme":
+                theme_mode = request.form.get("theme_mode", "auto").strip().lower()
+                allowed_modes = {"auto", "off"} | {
+                    k for k, m in FESTIVAL_META.items() if m["built"]
+                }
+                if theme_mode not in allowed_modes:
+                    flash("Please choose Auto, Off, or an available festival theme.", "error")
+                    return redirect(url_for("settings_page"))
+                anim_on = 1 if request.form.get("animations_enabled") == "1" else 0
+                with transaction(con):
+                    con.execute(
+                        "UPDATE settings SET theme_mode=?, animations_enabled=?, updated_at=? WHERE id=1",
+                        (theme_mode, anim_on, datetime.now().isoformat(timespec="seconds")),
+                    )
+                flash("Festive theme settings updated.", "success")
+                return redirect(url_for("settings_page"))
+
+            if form_kind == "dates":
+                rows = con.execute("SELECT id, name, year FROM festival_dates").fetchall()
+                updates = []
+                for row in rows:
+                    s_raw = request.form.get(f"start_{row['id']}", "").strip()
+                    e_raw = request.form.get(f"end_{row['id']}", "").strip()
+                    s_iso, s_ok = parse_iso_day(s_raw)
+                    e_iso, e_ok = parse_iso_day(e_raw)
+                    if not s_raw or not e_raw or not s_ok or not e_ok:
+                        flash(f"{row['name']} ({row['year']}): enter valid start and end dates.", "error")
+                        return redirect(url_for("settings_page"))
+                    if s_iso > e_iso:
+                        flash(f"{row['name']} ({row['year']}): start date cannot be after end date.", "error")
+                        return redirect(url_for("settings_page"))
+                    updates.append((s_iso, e_iso, row["id"]))
+                with transaction(con):
+                    for s_iso, e_iso, fid in updates:
+                        con.execute(
+                            "UPDATE festival_dates SET start_date=?, end_date=? WHERE id=?",
+                            (s_iso, e_iso, fid),
+                        )
+                flash("Festival dates saved.", "success")
+                return redirect(url_for("settings_page"))
+
+            window_days = parse_non_negative_int(request.form.get("category_window_days"))
+            star_orders = parse_non_negative_int(request.form.get("star_min_orders"))
+            star_spend = parse_non_negative_decimal(request.form.get("star_min_spend"))
+            reg_orders = parse_non_negative_int(request.form.get("regular_min_orders"))
+            bulk_items = parse_non_negative_int(request.form.get("bulk_min_items"))
+            allow_stack = 1 if request.form.get("allow_offer_stacking") == "1" else 0
+
+            if window_days is None or not (1 <= window_days <= 365):
+                flash("Category window must be between 1 and 365 days.", "error")
+            elif star_orders is None or star_orders < 1:
+                flash("Star minimum orders must be a whole number of 1 or more.", "error")
+            elif star_spend is None or star_spend < ZERO:
+                flash("Star minimum spend must be a valid amount of 0 or more.", "error")
+            elif reg_orders is None or reg_orders < 1:
+                flash("Regular minimum orders must be a whole number of 1 or more.", "error")
+            elif reg_orders >= star_orders:
+                flash("Regular minimum orders must be less than Star minimum orders.", "error")
+            elif bulk_items is None or bulk_items < 1:
+                flash("Bulk order minimum items must be a whole number of 1 or more.", "error")
+            else:
+                with transaction(con):
+                    con.execute(
+                        """UPDATE settings
+                           SET category_window_days=?, star_min_orders=?, star_min_spend=?,
+                               regular_min_orders=?, bulk_min_items=?, allow_offer_stacking=?,
+                               updated_at=?
+                           WHERE id=1""",
+                        (
+                            window_days,
+                            star_orders,
+                            float(to_money(star_spend)),
+                            reg_orders,
+                            bulk_items,
+                            allow_stack,
+                            datetime.now().isoformat(timespec="seconds"),
+                        ),
+                    )
+                flash(
+                    "Settings saved. Customer categories, badges, bulk/regular labels, and offer stacking updated.",
+                    "success",
+                )
+                return redirect(url_for("settings_page"))
+
+        festival_rows = con.execute(
+            "SELECT * FROM festival_dates ORDER BY year ASC, start_date ASC"
+        ).fetchall()
+        return render_template(
+            "settings.html",
+            settings=current,
+            festival_dates=festival_rows,
+            festival_meta=FESTIVAL_META,
+        )
+
+    @application.route("/festivals", methods=["GET", "POST"])
+    @owner_required
+    def festivals_page():
+        con = get_db()
+        if request.method == "POST":
+            action = request.form.get("action", "add").strip()
+            if action == "add":
+                name = request.form.get("name", "").strip()
+                religion = request.form.get("religion", "Other").strip() or "Other"
+                s_raw = request.form.get("start_date", "").strip()
+                e_raw = request.form.get("end_date", "").strip()
+                sugg = request.form.get("special_suggestion", "").strip()
+                diet = request.form.get("special_dietary", "standard").strip()
+                if diet not in ("standard", "eggless", "egg"):
+                    diet = "standard"
+                lunar = 1 if request.form.get("may_shift_lunar") == "1" else 0
+                solemn = 1 if request.form.get("is_solemn") == "1" else 0
+                s_iso, s_ok = parse_iso_day(s_raw)
+                e_iso, e_ok = parse_iso_day(e_raw)
+                if not name or not s_raw or not e_raw or not s_ok or not e_ok:
+                    flash("Enter a festival name and valid start/end dates.", "error")
+                elif s_iso > e_iso:
+                    flash("Start date cannot be after end date.", "error")
+                else:
+                    year = int(s_iso[:4])
+                    slug = re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_") or "custom"
+                    try:
+                        with transaction(con):
+                            con.execute(
+                                """INSERT INTO festival_dates(
+                                       theme_key, year, name, religion, start_date, end_date,
+                                       may_shift_lunar, is_solemn, is_enabled,
+                                       special_suggestion, special_dietary
+                                   ) VALUES(?,?,?,?,?,?,?,?,1,?,?)""",
+                                (slug, year, name, religion, s_iso, e_iso, lunar, solemn, sugg, diet),
+                            )
+                        flash(f"Added festival '{name}' ({year}).", "success")
+                    except sqlite3.IntegrityError:
+                        flash(f"A festival entry for '{name}' in {year} already exists.", "error")
+            elif action == "toggle":
+                fid = parse_non_negative_int(request.form.get("fid"))
+                if fid:
+                    with transaction(con):
+                        con.execute(
+                            "UPDATE festival_dates SET is_enabled = CASE WHEN is_enabled=1 THEN 0 ELSE 1 END WHERE id=?",
+                            (fid,),
+                        )
+                    flash("Festival visibility updated.", "success")
+            return redirect(url_for("festivals_page"))
+
+        year_filter = request.args.get("year", "all").strip()
+        religion_filter = request.args.get("religion", "all").strip()
+        clauses = []
+        params: list = []
+        if year_filter in ("2026", "2027"):
+            clauses.append("year = ?")
+            params.append(int(year_filter))
+        if religion_filter and religion_filter != "all":
+            clauses.append("religion = ?")
+            params.append(religion_filter)
+        where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        rows = con.execute(
+            f"SELECT * FROM festival_dates {where_sql} ORDER BY start_date ASC",
+            tuple(params),
+        ).fetchall()
+        religions = [
+            r[0] for r in con.execute("SELECT DISTINCT religion FROM festival_dates ORDER BY religion").fetchall()
+        ]
+        return render_template(
+            "festivals.html",
+            festivals=rows,
+            religions=religions,
+            year_filter=year_filter,
+            religion_filter=religion_filter,
+            festival_meta=FESTIVAL_META,
+        )
+
+    @application.route("/offers", methods=["GET", "POST"])
+    @owner_required
+    def offers_page():
+        con = get_db()
+        settings = get_settings(con)
+        if request.method == "POST":
+            action = request.form.get("action", "add").strip()
+            if action == "toggle":
+                oid = parse_non_negative_int(request.form.get("oid"))
+                if oid:
+                    with transaction(con):
+                        con.execute(
+                            "UPDATE offers SET is_active = CASE WHEN is_active=1 THEN 0 ELSE 1 END WHERE id=?",
+                            (oid,),
+                        )
+                    flash("Offer status updated.", "success")
+                return redirect(url_for("offers_page"))
+            if action == "delete":
+                oid = parse_non_negative_int(request.form.get("oid"))
+                if oid:
+                    with transaction(con):
+                        con.execute("DELETE FROM offers WHERE id=?", (oid,))
+                    flash("Offer deleted. Old bills remain unchanged.", "success")
+                return redirect(url_for("offers_page"))
+
+            name = request.form.get("name", "").strip()
+            otype = request.form.get("offer_type", "percent").strip()
+            val = parse_non_negative_decimal(request.form.get("value"))
+            s_raw = request.form.get("start_date", "").strip()
+            e_raw = request.form.get("end_date", "").strip()
+            s_iso, s_ok = parse_iso_day(s_raw)
+            e_iso, e_ok = parse_iso_day(e_raw)
+            pid = parse_non_negative_int(request.form.get("product_id")) or None
+            cpid = parse_non_negative_int(request.form.get("combo_product_id")) or None
+            qa = parse_non_negative_int(request.form.get("combo_qty_a")) or 1
+            qb = parse_non_negative_int(request.form.get("combo_qty_b")) or 1
+            fkey = request.form.get("festival_key", "").strip() or None
+            star_only = 1 if request.form.get("star_only") == "1" else 0
+
+            if not name:
+                flash("Enter an offer name.", "error")
+            elif otype not in ("percent", "flat", "combo"):
+                flash("Choose percent, flat, or combo offer type.", "error")
+            elif val is None or val <= ZERO:
+                flash("Offer value must be greater than 0.", "error")
+            elif otype == "percent" and val > HUNDRED:
+                flash("Percentage offer must be between 0 and 100.", "error")
+            elif otype == "combo" and not pid:
+                flash("Combo offers need a primary product.", "error")
+            elif not s_raw or not e_raw or not s_ok or not e_ok or s_iso > e_iso:
+                flash("Enter valid start and end dates (start <= end).", "error")
+            else:
+                new_offer = {
+                    "name": name,
+                    "offer_type": otype,
+                    "value": float(to_money(val)),
+                    "product_id": pid,
+                    "combo_product_id": cpid if otype == "combo" else None,
+                    "combo_qty_a": max(1, qa),
+                    "combo_qty_b": max(1, qb),
+                }
+                with transaction(con):
+                    con.execute(
+                        """INSERT INTO offers(
+                               name, offer_type, value, product_id, combo_product_id,
+                               combo_qty_a, combo_qty_b, festival_key, star_only,
+                               start_date, end_date, is_active, created_at
+                           ) VALUES(?,?,?,?,?,?,?,?,?,?,?,1,?)""",
+                        (
+                            name,
+                            otype,
+                            float(to_money(val)),
+                            pid,
+                            cpid if otype == "combo" else None,
+                            max(1, qa),
+                            max(1, qb),
+                            fkey,
+                            star_only,
+                            s_iso,
+                            e_iso,
+                            datetime.now().isoformat(timespec="seconds"),
+                        ),
+                    )
+                flash(f"Created offer '{name}'.", "success")
+                warn = check_offer_below_cost(con, new_offer)
+                if warn:
+                    flash(f"Below-cost warning: {warn}", "error")
+            return redirect(url_for("offers_page"))
+
+        today_iso = date.today().isoformat()
+        offer_rows = con.execute(
+            """SELECT o.*, p.name AS product_name, pb.name AS combo_product_name
+               FROM offers o
+               LEFT JOIN products p ON p.id = o.product_id
+               LEFT JOIN products pb ON pb.id = o.combo_product_id
+               ORDER BY o.start_date DESC, o.id DESC"""
+        ).fetchall()
+        enriched = []
+        for r in offer_rows:
+            d = dict(r)
+            d["below_cost_warning"] = check_offer_below_cost(con, d)
+            enriched.append(d)
+        prods = con.execute("SELECT id, name, cost, price FROM products ORDER BY name COLLATE NOCASE").fetchall()
+        fest_keys = con.execute(
+            "SELECT DISTINCT theme_key, name FROM festival_dates ORDER BY name"
+        ).fetchall()
+        return render_template(
+            "offers.html",
+            offers=enriched,
+            products=prods,
+            fest_keys=fest_keys,
+            today_iso=today_iso,
+            solemn=is_solemn_day(con, today_iso),
+            settings=settings,
+        )
+
+    @application.route("/star-events")
+    @owner_required
+    def star_events():
+        con = get_db()
+        settings = get_settings(con)
+        today_iso = date.today().isoformat()
+        solemn = is_solemn_day(con, today_iso)
+        star_offers = (
+            []
+            if solemn
+            else con.execute(
+                """SELECT o.*, p.name AS product_name, pb.name AS combo_product_name
+                   FROM offers o
+                   LEFT JOIN products p ON p.id = o.product_id
+                   LEFT JOIN products pb ON pb.id = o.combo_product_id
+                   WHERE o.star_only = 1 AND o.is_active = 1
+                   ORDER BY o.start_date ASC, o.id DESC"""
+            ).fetchall()
+        )
+        raw_customers = con.execute("SELECT id FROM customers ORDER BY name COLLATE NOCASE").fetchall()
+        star_members = []
+        non_star_members = []
+        for r in raw_customers:
+            csum = get_customer_summary(con, r["id"], settings)
+            if not csum:
+                continue
+            if csum["category"] == "Star":
+                star_members.append(csum)
+            else:
+                non_star_members.append(csum)
+        return render_template(
+            "star_events.html",
+            star_offers=star_offers,
+            star_members=star_members,
+            non_star_members=non_star_members,
+            settings=settings,
+            solemn=solemn,
+            today_iso=today_iso,
+        )
 
     @application.post("/bills/<int:bill_id>/void")
-    @login_required
+    @owner_required
     def void_bill(bill_id: int):
         con = get_db()
         reason = request.form.get("reason", "").strip()[:200]
@@ -781,7 +3735,7 @@ def create_app() -> Flask:
         restored_items = 0
         with transaction(con):
             cur = con.execute(
-                "UPDATE bills SET status='voided', voided_at=?, void_reason=? "
+                "UPDATE bills SET status='voided', order_status='cancelled', voided_at=?, void_reason=? "
                 "WHERE id=? AND status='active'",
                 (now_iso, reason or None, bill_id),
             )
@@ -809,7 +3763,7 @@ def create_app() -> Flask:
         return redirect(url_for("view_bill", bill_id=bill_id))
 
     @application.route("/products", methods=["GET", "POST"])
-    @login_required
+    @owner_required
     def products():
         con = get_db()
         if request.method == "POST":
@@ -817,17 +3771,37 @@ def create_app() -> Flask:
             cost = parse_non_negative_decimal(request.form.get("cost"))
             price = parse_non_negative_decimal(request.form.get("price"))
             stock = parse_non_negative_int(request.form.get("stock"))
+            diet = request.form.get("dietary_type", "standard").strip()
+            if diet not in ("standard", "eggless", "egg"):
+                diet = "standard"
+            fkey = request.form.get("festival_key", "").strip() or None
+            avail_from = request.form.get("available_from", "").strip() or None
+            avail_to = request.form.get("available_to", "").strip() or None
 
             if not name:
                 flash("Enter a product name.", "error")
             elif cost is None or price is None or stock is None:
                 flash("Cost, price, and stock must be valid numbers of 0 or more.", "error")
+            elif avail_from and avail_to and avail_from > avail_to:
+                flash("Available-from date cannot be after available-to date.", "error")
             else:
                 try:
                     with transaction(con):
                         con.execute(
-                            "INSERT INTO products(name, cost, price, stock) VALUES(?,?,?,?)",
-                            (name, float(to_money(cost)), float(to_money(price)), stock),
+                            """INSERT INTO products(
+                                   name, cost, price, stock, dietary_type,
+                                   festival_key, available_from, available_to
+                               ) VALUES(?,?,?,?,?,?,?,?)""",
+                            (
+                                name,
+                                float(to_money(cost)),
+                                float(to_money(price)),
+                                stock,
+                                diet,
+                                fkey,
+                                avail_from,
+                                avail_to,
+                            ),
                         )
                     flash(f"Added {name}.", "success")
                     if price < cost:
@@ -847,10 +3821,15 @@ def create_app() -> Flask:
         recent_waste = con.execute(
             "SELECT * FROM waste ORDER BY id DESC LIMIT 15"
         ).fetchall()
-        return render_template("products.html", products=rows, recent_waste=recent_waste)
+        fest_keys = con.execute(
+            "SELECT DISTINCT theme_key, name FROM festival_dates ORDER BY name"
+        ).fetchall()
+        return render_template(
+            "products.html", products=rows, recent_waste=recent_waste, fest_keys=fest_keys
+        )
 
     @application.post("/products/<int:pid>/restock")
-    @login_required
+    @owner_required
     def restock_product(pid: int):
         con = get_db()
         product = con.execute("SELECT id, name FROM products WHERE id=?", (pid,)).fetchone()
@@ -869,7 +3848,7 @@ def create_app() -> Flask:
         return redirect(url_for("products"))
 
     @application.route("/products/<int:pid>/edit", methods=["GET", "POST"])
-    @login_required
+    @owner_required
     def edit_product(pid: int):
         con = get_db()
         product = con.execute("SELECT * FROM products WHERE id=?", (pid,)).fetchone()
@@ -881,11 +3860,19 @@ def create_app() -> Flask:
             cost = parse_non_negative_decimal(request.form.get("cost"))
             price = parse_non_negative_decimal(request.form.get("price"))
             stock = parse_non_negative_int(request.form.get("stock"))
+            diet = request.form.get("dietary_type", "standard").strip()
+            if diet not in ("standard", "eggless", "egg"):
+                diet = "standard"
+            fkey = request.form.get("festival_key", "").strip() or None
+            avail_from = request.form.get("available_from", "").strip() or None
+            avail_to = request.form.get("available_to", "").strip() or None
 
             if not name:
                 flash("Enter a product name.", "error")
             elif cost is None or price is None or stock is None:
                 flash("Cost, price, and stock must be valid numbers of 0 or more.", "error")
+            elif avail_from and avail_to and avail_from > avail_to:
+                flash("Available-from date cannot be after available-to date.", "error")
             else:
                 seen_stock = parse_non_negative_int(request.form.get("seen_stock"))
                 if seen_stock is None:
@@ -897,10 +3884,22 @@ def create_app() -> Flask:
                 try:
                     with transaction(con):
                         changed = con.execute(
-                            "UPDATE products SET name=?, cost=?, price=?, stock=? "
-                            "WHERE id=? AND stock=?",
-                            (name, float(to_money(cost)), float(to_money(price)), stock, pid,
-                             seen_stock),
+                            """UPDATE products
+                               SET name=?, cost=?, price=?, stock=?, dietary_type=?,
+                                   festival_key=?, available_from=?, available_to=?
+                               WHERE id=? AND stock=?""",
+                            (
+                                name,
+                                float(to_money(cost)),
+                                float(to_money(price)),
+                                stock,
+                                diet,
+                                fkey,
+                                avail_from,
+                                avail_to,
+                                pid,
+                                seen_stock,
+                            ),
                         ).rowcount
                     if not changed:
                         flash(
@@ -935,10 +3934,13 @@ def create_app() -> Flask:
                 seen_stock=request.form.get("seen_stock"),
             )
 
-        return render_template("product_edit.html", product=product)
+        fest_keys = con.execute(
+            "SELECT DISTINCT theme_key, name FROM festival_dates ORDER BY name"
+        ).fetchall()
+        return render_template("product_edit.html", product=product, fest_keys=fest_keys)
 
     @application.post("/products/<int:pid>/delete")
-    @login_required
+    @owner_required
     def delete_product(pid: int):
         con = get_db()
         product = con.execute("SELECT * FROM products WHERE id=?", (pid,)).fetchone()
@@ -953,7 +3955,7 @@ def create_app() -> Flask:
         return redirect(url_for("products"))
 
     @application.post("/waste/<int:pid>")
-    @login_required
+    @owner_required
     def waste(pid: int):
         con = get_db()
         product = con.execute("SELECT * FROM products WHERE id=?", (pid,)).fetchone()
@@ -1004,7 +4006,7 @@ def create_app() -> Flask:
         return redirect(url_for("products"))
 
     @application.post("/waste/<int:wid>/undo")
-    @login_required
+    @owner_required
     def undo_waste(wid: int):
         con = get_db()
         entry = con.execute("SELECT * FROM waste WHERE id=?", (wid,)).fetchone()
@@ -1027,14 +4029,57 @@ def create_app() -> Flask:
         return redirect(url_for("products"))
 
     @application.route("/reports")
-    @login_required
+    @owner_required
     def reports():
         con = get_db()
-        day, valid = parse_iso_day(request.args.get("day"))
-        if not valid:
-            flash("Invalid date selected; showing today's report.", "error")
+        today = date.today()
+        preset = request.args.get("preset", "").strip().lower()
+        legacy_day = request.args.get("day", "").strip()
+        from_param = request.args.get("from", "").strip()
+        to_param = request.args.get("to", "").strip()
 
-        daily = con.execute(
+        if preset == "all":
+            bounds = con.execute(
+                """SELECT MIN(day) AS min_day, MAX(day) AS max_day FROM (
+                       SELECT day FROM bills WHERE status = 'active'
+                       UNION ALL
+                       SELECT day FROM waste
+                   )"""
+            ).fetchone()
+            from_day = bounds["min_day"] or (today - timedelta(days=59)).isoformat()
+            to_day = bounds["max_day"] or today.isoformat()
+            single_day = today.isoformat()
+        elif preset in ("7", "30", "90"):
+            days_back = int(preset)
+            from_day = (today - timedelta(days=days_back - 1)).isoformat()
+            to_day = today.isoformat()
+            single_day = today.isoformat()
+        elif legacy_day and not from_param and not to_param:
+            parsed, valid = parse_iso_day(legacy_day)
+            if not valid:
+                flash("Invalid date selected; showing today's report.", "error")
+            from_day = to_day = single_day = parsed
+        else:
+            if from_param:
+                from_day, ok = parse_iso_day(from_param)
+                if not ok:
+                    flash("Invalid 'From' date; showing default range.", "error")
+                    from_day = (today - timedelta(days=59)).isoformat()
+            else:
+                from_day = (today - timedelta(days=59)).isoformat()
+            if to_param:
+                to_day, ok = parse_iso_day(to_param)
+                if not ok:
+                    flash("Invalid 'To' date; showing today.", "error")
+                    to_day = today.isoformat()
+            else:
+                to_day = today.isoformat()
+            if from_day > to_day:
+                from_day, to_day = to_day, from_day
+            single_day = to_day
+
+        # Range P&L by product (feeds chart + range summary)
+        by_product = con.execute(
             """SELECT
                    product_name AS product,
                    SUM(sold_qty) AS sold_qty,
@@ -1048,27 +4093,55 @@ def create_app() -> Flask:
                           bi.line_sales AS sales, bi.line_cost AS cost, bi.line_tax AS tax
                    FROM bill_items bi
                    JOIN bills b ON b.id = bi.bill_id
-                   WHERE b.day = ? AND b.status = 'active'
+                   WHERE b.day >= ? AND b.day <= ? AND b.status = 'active'
                    UNION ALL
                    SELECT w.product_name, 0 AS sold_qty, w.qty AS wasted_qty,
                           0 AS sales, w.cost AS cost, 0 AS tax
                    FROM waste w
-                   WHERE w.day = ?
+                   WHERE w.day >= ? AND w.day <= ?
                )
                GROUP BY product_name
                ORDER BY profit DESC, product_name ASC""",
-            (day, day),
+            (from_day, to_day, from_day, to_day),
         ).fetchall()
 
-        day_totals = {
-            "sold_qty": sum(r["sold_qty"] for r in daily),
-            "wasted_qty": sum(r["wasted_qty"] for r in daily),
-            "sales": to_money(sum((to_money(r["sales"]) for r in daily), ZERO)),
-            "cost": to_money(sum((to_money(r["cost"]) for r in daily), ZERO)),
-            "profit": to_money(sum((to_money(r["profit"]) for r in daily), ZERO)),
-            "tax": to_money(sum((to_money(r["tax"]) for r in daily), ZERO)),
+        range_totals = {
+            "sold_qty": sum(r["sold_qty"] for r in by_product),
+            "wasted_qty": sum(r["wasted_qty"] for r in by_product),
+            "sales": to_money(sum((to_money(r["sales"]) for r in by_product), ZERO)),
+            "cost": to_money(sum((to_money(r["cost"]) for r in by_product), ZERO)),
+            "profit": to_money(sum((to_money(r["profit"]) for r in by_product), ZERO)),
+            "tax": to_money(sum((to_money(r["tax"]) for r in by_product), ZERO)),
         }
 
+        # Daily series inside selected date range (for line chart)
+        daily_series = con.execute(
+            """SELECT
+                   day,
+                   SUM(sold_qty) AS sold_qty,
+                   SUM(wasted_qty) AS wasted_qty,
+                   ROUND(SUM(sales), 2) AS sales,
+                   ROUND(SUM(cost), 2) AS cost,
+                   ROUND(SUM(sales) - SUM(cost), 2) AS profit,
+                   ROUND(SUM(tax), 2) AS tax
+               FROM (
+                   SELECT b.day AS day, bi.qty AS sold_qty, 0 AS wasted_qty,
+                          bi.line_sales AS sales, bi.line_cost AS cost, bi.line_tax AS tax
+                   FROM bill_items bi
+                   JOIN bills b ON b.id = bi.bill_id
+                   WHERE b.day >= ? AND b.day <= ? AND b.status = 'active'
+                   UNION ALL
+                   SELECT w.day AS day, 0 AS sold_qty, w.qty AS wasted_qty,
+                          0 AS sales, w.cost AS cost, 0 AS tax
+                   FROM waste w
+                   WHERE w.day >= ? AND w.day <= ?
+               )
+               GROUP BY day
+               ORDER BY day ASC""",
+            (from_day, to_day, from_day, to_day),
+        ).fetchall()
+
+        # Monthly summary inside selected date range (for bar chart & table)
         monthly = con.execute(
             """SELECT
                    month,
@@ -1084,26 +4157,40 @@ def create_app() -> Flask:
                           bi.line_sales AS sales, bi.line_cost AS cost, bi.line_tax AS tax
                    FROM bill_items bi
                    JOIN bills b ON b.id = bi.bill_id
-                   WHERE b.status = 'active'
+                   WHERE b.day >= ? AND b.day <= ? AND b.status = 'active'
                    UNION ALL
                    SELECT substr(w.day, 1, 7) AS month,
                           0 AS sold_qty, w.qty AS wasted_qty,
                           0 AS sales, w.cost AS cost, 0 AS tax
                    FROM waste w
+                   WHERE w.day >= ? AND w.day <= ?
                )
                GROUP BY month
-               ORDER BY month DESC"""
+               ORDER BY month DESC""",
+            (from_day, to_day, from_day, to_day),
         ).fetchall()
+
+        daily_chart = build_daily_line_chart(daily_series, format_inr)
+        monthly_chart = build_monthly_bar_chart(monthly, format_inr)
+        product_chart = build_product_bar_chart(by_product, format_inr)
 
         return render_template(
             "reports.html",
-            day=day,
-            daily=daily,
-            day_totals=day_totals,
+            day=single_day,
+            from_day=from_day,
+            to_day=to_day,
+            preset=preset,
+            daily=by_product,
+            daily_series=daily_series,
+            day_totals=range_totals,
             monthly=monthly,
+            daily_chart=daily_chart,
+            monthly_chart=monthly_chart,
+            product_chart=product_chart,
         )
 
     @application.errorhandler(400)
+    @application.errorhandler(403)
     @application.errorhandler(404)
     def handle_http_error(err):
         return (

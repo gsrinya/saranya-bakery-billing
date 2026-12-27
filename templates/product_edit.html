@@ -29,6 +29,35 @@
         <input type="number" name="stock" step="1" min="0" inputmode="numeric" value="{{ product.stock }}" required>
       </label>
     </div>
+    <div class="form-grid">
+      <label class="field">
+        Dietary label
+        <select name="dietary_type">
+          <option value="standard" {{ 'selected' if (product.dietary_type or 'standard') == 'standard' }}>Standard</option>
+          <option value="eggless" {{ 'selected' if product.dietary_type == 'eggless' }}>Eggless</option>
+          <option value="egg" {{ 'selected' if product.dietary_type == 'egg' }}>Contains Egg</option>
+        </select>
+      </label>
+      <label class="field">
+        Festival special (optional)
+        <select name="festival_key">
+          <option value="">Regular item</option>
+          {% for fk in fest_keys %}
+            <option value="{{ fk.theme_key }}" {{ 'selected' if product.festival_key == fk.theme_key }}>{{ fk.name }}</option>
+          {% endfor %}
+        </select>
+      </label>
+    </div>
+    <div class="form-grid">
+      <label class="field">
+        Available from (optional)
+        <input type="date" name="available_from" value="{{ product.available_from or '' }}">
+      </label>
+      <label class="field">
+        Available to (optional)
+        <input type="date" name="available_to" value="{{ product.available_to or '' }}">
+      </label>
+    </div>
     <div class="actions">
       <button type="submit">Save changes</button>
       <a href="{{ url_for('products') }}" class="btn btn-secondary">Cancel</a>

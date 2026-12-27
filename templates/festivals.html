@@ -1,0 +1,165 @@
+{% extends "base.html" %}
+{% block title %}Festival Calendar — {{ bakery_name }}{% endblock %}
+{% block body %}
+<div class="page-head">
+  <h1>Festival Calendar</h1>
+  <div class="actions">
+    <a href="{{ url_for('offers_page') }}" class="btn btn-secondary btn-sm">Offers</a>
+    <a href="{{ url_for('settings_page') }}" class="btn btn-secondary btn-sm">Theme &amp; dates</a>
+  </div>
+</div>
+
+<p class="muted" style="margin-top:-6px;">
+  Covers major <strong>Hindu, Muslim, Christian, Sikh, Buddhist, Jain, Parsi, and New Year</strong> festivals celebrated in South India.
+  <span class="badge badge-lunar">Moon sighting</span> dates may shift by ±1 day locally.
+  <span class="badge badge-solemn">Solemn</span> days disable celebration animations and automatic offers.
+</p>
+
+<form method="get" class="card form-grid">
+  <label class="field">
+    Year
+    <select name="year">
+      <option value="all" {{ 'selected' if year_filter == 'all' }}>All years</option>
+      <option value="2026" {{ 'selected' if year_filter == '2026' }}>2026</option>
+      <option value="2027" {{ 'selected' if year_filter == '2027' }}>2027</option>
+    </select>
+  </label>
+  <label class="field">
+    Tradition
+    <select name="religion">
+      <option value="all" {{ 'selected' if religion_filter == 'all' }}>All traditions</option>
+      {% for r in religions %}
+        <option value="{{ r }}" {{ 'selected' if religion_filter == r }}>{{ r }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <div class="actions">
+    <button type="submit" class="btn-secondary btn-touch">Filter</button>
+    {% if year_filter != 'all' or religion_filter != 'all' %}
+      <a href="{{ url_for('festivals_page') }}" class="btn btn-secondary btn-touch">Clear</a>
+    {% endif %}
+  </div>
+</form>
+
+<div class="card">
+  {% if festivals %}
+  <div class="table-wrap">
+    <table class="responsive" style="font-size: 0.88rem;">
+      <thead>
+        <tr>
+          <th>Festival</th>
+          <th>Tradition</th>
+          <th>Dates</th>
+          <th>Notes</th>
+          <th>Suggested special</th>
+          <th>Status</th>
+          <th>Action</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for f in festivals %}
+        <tr class="{{ 'row-voided' if not f.is_enabled }}">
+          <td data-label="Festival" class="full-row"><strong>{{ f.name }}</strong> <span class="muted">({{ f.year }})</span></td>
+          <td data-label="Tradition">{{ f.religion }}</td>
+          <td data-label="Dates">
+            {{ f.start_date }}{% if f.end_date != f.start_date %}<br>&rarr; {{ f.end_date }}{% endif %}
+          </td>
+          <td data-label="Notes">
+            <div class="actions" style="gap:4px;">
+              {% if f.may_shift_lunar %}<span class="badge badge-lunar">Moon</span>{% endif %}
+              {% if f.is_solemn %}<span class="badge badge-solemn">Solemn</span>{% endif %}
+              {% if not f.may_shift_lunar and not f.is_solemn %}<span class="muted">Fixed</span>{% endif %}
+            </div>
+          </td>
+          <td data-label="Suggested special">
+            {% if f.is_solemn %}
+              <span class="muted">No promos</span>
+            {% elif f.special_suggestion %}
+              {{ f.special_suggestion }}
+              {% if f.special_dietary == 'eggless' %}
+                <span class="badge badge-eggless">Eggless</span>
+              {% elif f.special_dietary == 'egg' %}
+                <span class="badge badge-egg">Egg</span>
+              {% endif %}
+            {% else %}
+              <span class="muted">—</span>
+            {% endif %}
+          </td>
+          <td data-label="Status">
+            {% if f.is_enabled %}
+              <span class="badge ok">On</span>
+            {% else %}
+              <span class="badge">Off</span>
+            {% endif %}
+          </td>
+          <td data-label="Action">
+            <form method="post" style="margin:0;">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <input type="hidden" name="action" value="toggle">
+              <input type="hidden" name="fid" value="{{ f.id }}">
+              <button type="submit" class="btn-secondary btn-sm btn-touch">{{ 'Off' if f.is_enabled else 'On' }}</button>
+            </form>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="empty">No festivals match these filters.</div>
+  {% endif %}
+</div>
+
+<div class="card">
+  <h2 style="margin-top:0;">Add Custom Festival</h2>
+  <form method="post" class="form-stack">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="action" value="add">
+    <div class="form-grid">
+      <label class="field">
+        Festival name
+        <input type="text" name="name" placeholder="e.g. Karthika Pournami" required>
+      </label>
+      <label class="field">
+        Tradition
+        <input type="text" name="religion" placeholder="e.g. Hindu / Local" required>
+      </label>
+      <label class="field">
+        Start date
+        <input type="date" name="start_date" required>
+      </label>
+      <label class="field">
+        End date
+        <input type="date" name="end_date" required>
+      </label>
+    </div>
+    <div class="form-grid">
+      <label class="field">
+        Suggested special item (optional)
+        <input type="text" name="special_suggestion" placeholder="e.g. Sesame Honey Cake">
+      </label>
+      <label class="field">
+        Dietary label
+        <select name="special_dietary">
+          <option value="standard">Standard</option>
+          <option value="eggless">Eggless</option>
+          <option value="egg">Contains Egg</option>
+        </select>
+      </label>
+    </div>
+    <div class="actions" style="gap:18px;">
+      <label style="display:inline-flex; align-items:center; gap:8px; font-weight:600;">
+        <input type="checkbox" name="may_shift_lunar" value="1" style="width:18px; height:18px;">
+        May shift with moon sighting
+      </label>
+      <label style="display:inline-flex; align-items:center; gap:8px; font-weight:600;">
+        <input type="checkbox" name="is_solemn" value="1" style="width:18px; height:18px;">
+        Solemn day (no animations or offers)
+      </label>
+    </div>
+    <div>
+      <button type="submit">Add festival</button>
+    </div>
+  </form>
+</div>
+{% endblock %}

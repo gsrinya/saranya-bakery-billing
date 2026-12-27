@@ -1,0 +1,141 @@
+{% extends "base.html" %}
+{% block title %}Star Customer Events — {{ bakery_name }}{% endblock %}
+{% block body %}
+<div class="page-head">
+  <h1>Star Customer Events</h1>
+  <a href="{{ url_for('offers_page') }}" class="btn btn-secondary btn-sm">Manage offers</a>
+</div>
+
+<p class="muted" style="margin-top:-6px;">
+  Exclusive festival offers and bulk order combos strictly for <span class="badge badge-gold">Gold · Star</span> customers
+  (<strong>{{ settings.star_min_orders }}+</strong> orders or <strong>{{ settings.star_min_spend|inr }}+</strong> spent in the last {{ settings.category_window_days }} days).
+  Eligibility is checked on the server when saving every bill.
+</p>
+
+{% if solemn %}
+<div class="card" style="background:#eef2f6; border-color:#94a3b8;">
+  <strong>Observing {{ solemn.name }}</strong>
+  <p class="muted" style="margin:4px 0 0;">Solemn day — Star promotional offers and events are paused today.</p>
+</div>
+{% else %}
+<h2>Exclusive Star Offers &amp; Bulk Combos</h2>
+<div class="card">
+  {% if star_offers %}
+  <div class="table-wrap">
+    <table class="responsive">
+      <thead>
+        <tr>
+          <th>Offer / Combo</th>
+          <th>Saving</th>
+          <th>Items</th>
+          <th>Valid dates</th>
+          <th>Status</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for o in star_offers %}
+        <tr>
+          <td data-label="Offer" class="full-row">
+            <strong>{{ o.name }}</strong> <span class="badge badge-gold">Gold · Star Only</span>
+          </td>
+          <td data-label="Saving">
+            {% if o.offer_type == 'percent' %}{{ "%.2f"|format(o.value) }}% off
+            {% elif o.offer_type == 'flat' %}{{ o.value|inr }} off
+            {% else %}{{ o.value|inr }} off / bundle{% endif %}
+          </td>
+          <td data-label="Items">
+            {% if o.offer_type == 'combo' %}
+              {{ o.combo_qty_a }}&times; {{ o.product_name or 'Item' }}
+              {% if o.combo_product_name %}+ {{ o.combo_qty_b }}&times; {{ o.combo_product_name }}{% endif %}
+            {% else %}
+              {{ o.product_name or 'Whole bill' }}
+            {% endif %}
+          </td>
+          <td data-label="Dates">{{ o.start_date }} &rarr; {{ o.end_date }}</td>
+          <td data-label="Status">
+            {% if o.end_date < today_iso %}<span class="badge">Ended</span>
+            {% elif o.start_date > today_iso %}<span class="badge badge-lunar">Upcoming</span>
+            {% else %}<span class="badge ok">Active today</span>{% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="empty">No active Star-only offers yet. Create one on the <a href="{{ url_for('offers_page') }}">Offers</a> page with "Star customers only" checked.</div>
+  {% endif %}
+</div>
+{% endif %}
+
+<h2>Eligible Star (Gold) Customers ({{ star_members|length }})</h2>
+<div class="card">
+  {% if star_members %}
+  <div class="table-wrap">
+    <table class="responsive">
+      <thead>
+        <tr>
+          <th>Customer</th>
+          <th>Badge</th>
+          <th class="num">{{ settings.category_window_days }}d Orders</th>
+          <th class="num">{{ settings.category_window_days }}d Spent</th>
+          <th>Action</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for c in star_members %}
+        <tr>
+          <td data-label="Customer" class="full-row"><a href="{{ url_for('customer_detail', cid=c.id) }}"><strong>{{ c.name }}</strong></a></td>
+          <td data-label="Badge"><span class="badge badge-gold">Gold · Star</span></td>
+          <td data-label="Orders" class="num">{{ c.window_orders }}</td>
+          <td data-label="Spent" class="num">{{ c.window_spent|inr }}</td>
+          <td data-label="Action"><a href="{{ url_for('billing') }}" class="btn btn-secondary btn-sm btn-touch">Make bill</a></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="empty">No customers have reached Star (Gold) yet.</div>
+  {% endif %}
+</div>
+
+<h2>How Other Customers Can Reach Star (Gold)</h2>
+<div class="card">
+  {% if non_star_members %}
+  <div class="table-wrap">
+    <table class="responsive">
+      <thead>
+        <tr>
+          <th>Customer</th>
+          <th>Current badge</th>
+          <th class="num">{{ settings.category_window_days }}d Orders</th>
+          <th class="num">{{ settings.category_window_days }}d Spent</th>
+          <th>How to become Star</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for c in non_star_members %}
+        <tr>
+          <td data-label="Customer" class="full-row"><a href="{{ url_for('customer_detail', cid=c.id) }}"><strong>{{ c.name }}</strong></a></td>
+          <td data-label="Badge"><span class="badge {{ c.badge_class }}">{{ c.badge_label }}</span></td>
+          <td data-label="Orders" class="num">{{ c.window_orders }}</td>
+          <td data-label="Spent" class="num">{{ c.window_spent|inr }}</td>
+          <td data-label="Goal">
+            <div class="progress-wrap">
+              <div class="progress-track" aria-hidden="true">
+                <div class="progress-fill" style="width: {{ c.orders_pct }}%;"></div>
+              </div>
+              <span class="progress-note">{{ c.progress_text }}</span>
+            </div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="empty">Everyone is already a Star customer, or no customers added yet!</div>
+  {% endif %}
+</div>
+{% endblock %}

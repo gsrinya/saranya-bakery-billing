@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}{{ bakery_name }}{% endblock %}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='festivals.css') }}">
   <style>
     :root {
       --ink: #1f2233;
@@ -42,34 +43,73 @@
       box-shadow: 0 2px 6px rgba(0, 0, 0, 0.12);
     }
     .nav-wrap {
-      max-width: 1040px;
+      max-width: 1200px;
       margin: 0 auto;
-      padding: 8px 16px;
+      padding: 8px 14px;
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 10px;
+      gap: 8px;
       flex-wrap: nowrap;
+    }
+    .sr-only {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+      white-space: nowrap;
+      border: 0;
+    }
+    .saranya-wordmark {
+      display: inline-flex;
+      align-items: baseline;
+      font-family: Georgia, "Times New Roman", serif;
+      font-weight: 700;
+      line-height: 1;
+      letter-spacing: 0.01em;
+      white-space: nowrap;
+    }
+    .saranya-wordmark .s-glyph {
+      height: 1.12em;
+      width: auto;
+      display: inline-block;
+      transform: translateY(0.14em);
+      margin-right: -0.05em;
+      flex-shrink: 0;
+    }
+    .saranya-wordmark.header-wm {
+      font-size: 1.24rem;
+      color: #fff8ee;
+    }
+    .saranya-wordmark.hero-wm {
+      font-size: 1.78rem;
+      color: #fff8ee;
+    }
+    .saranya-wordmark.auth-wm {
+      font-size: 2rem;
+      color: #3b2318;
     }
     .brand-group {
       display: flex;
       flex-direction: column;
-      line-height: 1.15;
+      line-height: 1.1;
       min-width: 0;
     }
     .brand {
-      font-weight: 700;
-      font-size: 1rem;
       color: #fff;
       text-decoration: none;
-      letter-spacing: 0.3px;
-      white-space: nowrap;
+      display: inline-flex;
+      align-items: center;
     }
     .brand-caption {
-      font-size: 0.65rem;
+      font-size: 0.62rem;
       color: rgba(255, 255, 255, 0.8);
       letter-spacing: 0.5px;
       white-space: nowrap;
+      margin-top: 1px;
     }
     .nav-links {
       display: flex;
@@ -79,11 +119,11 @@
     .nav-links a {
       color: rgba(255, 255, 255, 0.92);
       text-decoration: none;
-      padding: 8px 10px;
+      padding: 6px 7px;
       border-radius: 6px;
-      font-size: 0.92rem;
+      font-size: 0.82rem;
       font-weight: 500;
-      min-height: 40px;
+      min-height: 36px;
       display: inline-flex;
       align-items: center;
       white-space: nowrap;
@@ -126,7 +166,7 @@
 
     /* Layout */
     main {
-      max-width: 1040px;
+      max-width: 1140px;
       margin: 0 auto;
       padding: 20px 16px 48px;
     }
@@ -163,6 +203,137 @@
       margin: 40px auto;
       padding: 24px;
     }
+    .login-shell {
+      max-width: 920px;
+      margin: 18px auto;
+    }
+    .login-intro {
+      text-align: center;
+      margin-bottom: 18px;
+    }
+    .login-intro h1 {
+      margin: 0 0 2px;
+      font-size: 1.65rem;
+    }
+    .login-split {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 20px;
+      align-items: stretch;
+    }
+    .login-card {
+      border-radius: 12px;
+      padding: 24px;
+      display: flex;
+      flex-direction: column;
+      box-shadow: var(--shadow);
+    }
+    .login-card h2 {
+      margin: 0 0 6px;
+      font-size: 1.25rem;
+    }
+    .login-card.owner-card {
+      background: #ffffff;
+      border: 1px solid #cbd5e1;
+      border-top: 5px solid #334155;
+    }
+    .login-card.owner-card button[type="submit"] {
+      background: #334155;
+    }
+    .login-card.owner-card button[type="submit"]:hover {
+      background: #1e293b;
+    }
+    .login-card.customer-card {
+      background: linear-gradient(180deg, #fffdf7 0%, #fff3d6 100%);
+      border: 1.5px solid #e0b354;
+      border-top: 5px solid #c9920e;
+    }
+    .login-card.customer-card button[type="submit"] {
+      background: #7c4d00;
+    }
+    .login-card.customer-card button[type="submit"]:hover {
+      background: #5e3900;
+    }
+    .login-card.card-focus {
+      box-shadow: 0 0 0 3px rgba(75, 63, 143, 0.22), 0 6px 18px rgba(31, 34, 51, 0.08);
+    }
+    .loyalty-preview {
+      background: rgba(255, 255, 255, 0.72);
+      border: 1px solid #e9d29c;
+      border-radius: 9px;
+      padding: 10px 12px;
+      margin: 4px 0 14px;
+    }
+    .loyalty-tier-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-top: 6px;
+      font-size: 0.82rem;
+      color: #4f4024;
+    }
+    .login-card .auth-links {
+      margin-top: auto;
+      padding-top: 14px;
+    }
+    @media (max-width: 780px) {
+      .login-split {
+        grid-template-columns: 1fr;
+      }
+      .login-card {
+        padding: 18px;
+      }
+    }
+    .auth-links {
+      margin-top: 14px;
+      padding-top: 12px;
+      border-top: 1px solid #e4e9ee;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      font-size: 0.9rem;
+      text-align: center;
+    }
+    .auth-links a { text-decoration: none; font-weight: 600; }
+    .auth-links a:hover { text-decoration: underline; }
+    .diet-chip {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 0.78rem;
+      font-weight: 700;
+    }
+    .diet-eggless { background: #e7f6ec; color: #1b6b3a; border: 1px solid #9fd4b1; }
+    .timeline {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+      margin: 12px 0;
+    }
+    .tl-step {
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-size: 0.82rem;
+      font-weight: 600;
+      border: 1.5px solid #cbd3de;
+      background: #f3f5f8;
+      color: var(--muted);
+    }
+    .tl-step.done {
+      background: var(--gain-bg);
+      color: var(--gain);
+      border-color: #7cc496;
+    }
+    .tl-step.current {
+      background: var(--brand);
+      color: #fff;
+      border-color: var(--brand-dark);
+    }
+    .tl-arrow { color: var(--muted); font-size: 0.85rem; }
+    .diet-egg { background: #fdeceb; color: #9a241c; border: 1px solid #e8b3ae; }
 
     /* Flash banners */
     .flash {
@@ -189,6 +360,8 @@
       font: inherit;
     }
     input[type="text"],
+    input[type="email"],
+    input[type="tel"],
     input[type="password"],
     input[type="number"],
     input[type="date"],
@@ -353,6 +526,184 @@
     }
     .badge.low { background: var(--loss-bg); color: var(--loss); }
     .badge.ok { background: var(--gain-bg); color: var(--gain); }
+    .badge-gold {
+      background: #fff3c4;
+      color: #6b4700;
+      border: 1.5px solid #c9920e;
+      white-space: nowrap;
+    }
+    .badge-silver {
+      background: #eef1f5;
+      color: #2f3b4a;
+      border: 1.5px solid #8c9aab;
+      white-space: nowrap;
+    }
+    .badge-bronze {
+      background: #f6e4d5;
+      color: #6b3410;
+      border: 1.5px solid #b56c3a;
+      white-space: nowrap;
+    }
+    .badge-bulk {
+      background: #ece8fa;
+      color: #382e70;
+      border: 1px solid #8f82c9;
+      white-space: nowrap;
+    }
+    .badge-regular {
+      background: #f3f5f8;
+      color: #465063;
+      border: 1px solid #cbd3de;
+      white-space: nowrap;
+    }
+    .badge-st-new { background: #e8f0fe; color: #1a4b9c; border: 1px solid #9ab9f2; white-space: nowrap; }
+    .badge-st-preparing { background: #fff4db; color: #7a4c00; border: 1px solid #e6be6c; white-space: nowrap; }
+    .badge-st-ready { background: #ece8fa; color: #382e70; border: 1px solid #9e90d8; white-space: nowrap; }
+    .badge-st-delivered { background: var(--gain-bg); color: var(--gain); border: 1px solid #9fd4b1; white-space: nowrap; }
+    .badge-st-cancelled { background: var(--loss-bg); color: var(--loss); border: 1px solid #e8b3ae; white-space: nowrap; }
+    .nav-pill {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 18px;
+      height: 18px;
+      padding: 0 5px;
+      margin-left: 4px;
+      border-radius: 999px;
+      background: #ffd166;
+      color: #3a2300;
+      font-size: 0.72rem;
+      font-weight: 800;
+    }
+
+    /* Progress bars */
+    .progress-wrap {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      min-width: 150px;
+    }
+    .progress-track {
+      width: 100%;
+      height: 8px;
+      background: #e7ebf0;
+      border-radius: 999px;
+      overflow: hidden;
+    }
+    .progress-fill {
+      height: 100%;
+      background: var(--brand);
+      border-radius: 999px;
+    }
+    .progress-fill.spend { background: var(--gain); }
+    .progress-note {
+      font-size: 0.78rem;
+      color: var(--muted);
+      line-height: 1.3;
+    }
+
+    /* Preset pills & SVG charts */
+    .preset-pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-bottom: 12px;
+    }
+    .preset-pill {
+      display: inline-flex;
+      align-items: center;
+      padding: 6px 12px;
+      min-height: 36px;
+      border-radius: 999px;
+      border: 1px solid #c6d0db;
+      background: #fff;
+      color: var(--ink);
+      text-decoration: none;
+      font-size: 0.85rem;
+      font-weight: 600;
+    }
+    .preset-pill:hover, .preset-pill.active {
+      background: var(--brand);
+      border-color: var(--brand);
+      color: #fff;
+    }
+    .charts-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 16px;
+      margin-bottom: 16px;
+    }
+    .chart-card { margin-bottom: 0; }
+    .chart-card.wide { grid-column: 1 / -1; }
+    .chart-head {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 8px;
+      margin-bottom: 8px;
+    }
+    .chart-head h2 { margin: 0; font-size: 1.08rem; }
+    .chart-legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      font-size: 0.8rem;
+      color: var(--muted);
+      align-items: center;
+    }
+    .leg-item { display: inline-flex; align-items: center; gap: 4px; }
+    .leg-swatch {
+      display: inline-block;
+      width: 12px;
+      height: 12px;
+      border-radius: 2px;
+    }
+    .leg-swatch.gain { background: #1b6b3a; }
+    .leg-swatch.loss {
+      background: repeating-linear-gradient(
+        45deg, #fdeceb, #fdeceb 3px, #b3261e 3px, #b3261e 5px
+      );
+      border: 1px dashed #8f1d17;
+    }
+    .pnl-svg {
+      width: 100%;
+      height: auto;
+      display: block;
+    }
+    .svg-grid { stroke: #e3e8ee; stroke-width: 1; }
+    .svg-zero { stroke: #374151; stroke-width: 1.6; stroke-dasharray: 5 4; }
+    .svg-zero-label { font-size: 11px; fill: #374151; font-weight: 600; }
+    .svg-axis-label { font-size: 11px; fill: #5a6073; }
+    .svg-prod-label { font-size: 12px; fill: #1f2233; font-weight: 600; }
+    .svg-line { stroke: #4b3f8f; stroke-width: 2.5; stroke-linejoin: round; stroke-linecap: round; }
+    .svg-gain-mark { fill: #1b6b3a; stroke: #fff; stroke-width: 1.5; }
+    .svg-loss-mark { fill: #b3261e; stroke: #fff; stroke-width: 1.2; }
+    .svg-bar-gain { fill: #1b6b3a; }
+    .svg-bar-loss { stroke: #8f1d17; stroke-width: 1.5; stroke-dasharray: 4 2; }
+    .svg-val-gain { font-size: 11px; fill: #1b6b3a; font-weight: 700; }
+    .svg-val-loss { font-size: 11px; fill: #b3261e; font-weight: 700; }
+    .svg-point { cursor: pointer; outline: none; }
+    .svg-point:focus .svg-gain-mark,
+    .svg-point:hover .svg-gain-mark { stroke: #1f2233; stroke-width: 2.5; }
+    .svg-point:focus .svg-loss-mark,
+    .svg-point:hover .svg-loss-mark { stroke: #1f2233; stroke-width: 2; }
+    .chart-empty {
+      padding: 28px 12px;
+      text-align: center;
+      color: var(--muted);
+      background: #f7f9fb;
+      border-radius: 8px;
+      border: 1px dashed var(--border);
+    }
+    .chart-tip {
+      margin-top: 6px;
+      min-height: 1.3em;
+      font-size: 0.85rem;
+      color: var(--ink);
+      font-weight: 600;
+    }
+    .badge.ok { background: var(--gain-bg); color: var(--gain); }
     .row-voided { opacity: 0.72; }
     .mini-qty { width: 72px !important; min-height: 38px !important; padding: 6px 8px !important; text-align: center; }
     .search-bar {
@@ -428,11 +779,12 @@
     }
 
     /* Mobile card-table layout */
-    @media (max-width: 720px) {
+    @media (max-width: 900px) {
       .nav-wrap { flex-wrap: wrap; padding: 8px 12px; gap: 6px; }
       .nav-user { margin-left: auto; }
-      .nav-links { order: 3; width: 100%; justify-content: space-between; gap: 4px; }
-      .nav-links a { flex: 1 1 0; justify-content: center; padding: 6px 4px; font-size: 0.84rem; min-height: 38px; }
+      .nav-links { order: 3; width: 100%; justify-content: space-between; flex-wrap: wrap; gap: 4px; }
+      .nav-links a { flex: 1 1 auto; justify-content: center; padding: 6px 8px; font-size: 0.84rem; min-height: 38px; }
+      .charts-grid { grid-template-columns: 1fr; }
     }
 
     @media (max-width: 640px) {
@@ -511,7 +863,13 @@
         text-align: left;
       }
       table.responsive td.full-row::before { display: none; }
-      table.responsive .inline-form { width: 100%; justify-content: flex-end; }
+      table.responsive td.stack-mobile {
+        flex-direction: column;
+        align-items: flex-end;
+      }
+      table.responsive td.stack-mobile::before { align-self: flex-start; }
+      table.responsive td.stack-mobile .actions { justify-content: flex-end; }
+      table.responsive .inline-form { width: auto; justify-content: flex-end; }
       .mobile-full { width: 100%; }
 
       /* Compact billing item cards on phones */
@@ -598,19 +956,53 @@
     }
   </style>
 </head>
-<body>
-  {% if current_user %}
+<body class="{{ 'theme-' ~ active_theme.key if active_theme }}">
+  {% from "_brand_logo.html" import saranya_wordmark %}
+  <!-- Shared Version C SVG gradients (keeps every wordmark instance tiny & crisp) -->
+  <svg width="0" height="0" style="position:absolute; pointer-events:none;" aria-hidden="true">
+    <defs>
+      <linearGradient id="saranyaDoughCLight" x1="10%" y1="95%" x2="90%" y2="5%">
+        <stop offset="0%" stop-color="#5f3419"/>
+        <stop offset="50%" stop-color="#8e5125"/>
+        <stop offset="100%" stop-color="#eab234"/>
+      </linearGradient>
+      <linearGradient id="saranyaDoughCDark" x1="10%" y1="95%" x2="90%" y2="5%">
+        <stop offset="0%" stop-color="#ba743c"/>
+        <stop offset="52%" stop-color="#e09a42"/>
+        <stop offset="100%" stop-color="#f9d468"/>
+      </linearGradient>
+      <linearGradient id="saranyaThilakLight" x1="50%" y1="0%" x2="50%" y2="100%">
+        <stop offset="0%" stop-color="#d9322c"/>
+        <stop offset="58%" stop-color="#b91c1c"/>
+        <stop offset="100%" stop-color="#8f1419"/>
+      </linearGradient>
+      <linearGradient id="saranyaThilakBright" x1="50%" y1="0%" x2="50%" y2="100%">
+        <stop offset="0%" stop-color="#ef4444"/>
+        <stop offset="55%" stop-color="#dc2626"/>
+        <stop offset="100%" stop-color="#a81c20"/>
+      </linearGradient>
+    </defs>
+  </svg>
+  {% block layout %}
+  {% if is_owner %}
   <header class="topbar">
     <div class="nav-wrap">
       <div class="brand-group">
-        <a href="{{ url_for('billing') }}" class="brand">{{ bakery_name }}</a>
+        <a href="{{ url_for('billing') }}" class="brand" aria-label="{{ bakery_name }}">{{ saranya_wordmark('dark', show_bakery=true, size_class='header-wm') }}</a>
         <span class="brand-caption">{{ bakery_caption }}</span>
       </div>
       <nav class="nav-links" aria-label="Main navigation">
         <a href="{{ url_for('billing') }}" class="{{ 'active' if request.endpoint == 'billing' }}">Billing</a>
         <a href="{{ url_for('bills') }}" class="{{ 'active' if request.endpoint in ('bills', 'view_bill') }}">Bills</a>
+        <a href="{{ url_for('admin_orders') }}" class="{{ 'active' if request.endpoint == 'admin_orders' }}">Online{% if new_online_order_count %}<span class="nav-pill" aria-label="{{ new_online_order_count }} new">{{ new_online_order_count }}</span>{% endif %}</a>
+        <a href="{{ url_for('customers') }}" class="{{ 'active' if request.endpoint in ('customers', 'customer_detail', 'edit_customer') }}">Customers</a>
         <a href="{{ url_for('products') }}" class="{{ 'active' if request.endpoint in ('products', 'edit_product') }}">Products</a>
-        <a href="{{ url_for('reports') }}" class="{{ 'active' if request.endpoint == 'reports' }}">Profit &amp; Loss</a>
+        <a href="{{ url_for('offers_page') }}" class="{{ 'active' if request.endpoint == 'offers_page' }}">Offers</a>
+        <a href="{{ url_for('star_events') }}" class="{{ 'active' if request.endpoint == 'star_events' }}">Star</a>
+        <a href="{{ url_for('festivals_page') }}" class="{{ 'active' if request.endpoint == 'festivals_page' }}">Festivals</a>
+        <a href="{{ url_for('reports') }}" class="{{ 'active' if request.endpoint == 'reports' }}">Reports</a>
+        <a href="{{ url_for('settings_page') }}" class="{{ 'active' if request.endpoint == 'settings_page' }}">Settings</a>
+        <a href="{{ url_for('shop') }}" class="{{ 'active' if request.endpoint == 'shop' }}">Shop</a>
       </nav>
       <div class="nav-user">
         <a href="{{ url_for('change_password') }}" class="user-link" title="Change password"><strong>{{ current_user }}</strong></a>
@@ -621,6 +1013,67 @@
       </div>
     </div>
   </header>
+  {% elif is_customer %}
+  <header class="topbar">
+    <div class="nav-wrap">
+      <div class="brand-group">
+        <a href="{{ url_for('shop') }}" class="brand" aria-label="{{ bakery_name }}">{{ saranya_wordmark('dark', show_bakery=true, size_class='header-wm') }}</a>
+        <span class="brand-caption">{{ bakery_caption }}</span>
+      </div>
+      <nav class="nav-links" aria-label="Customer navigation">
+        <a href="{{ url_for('shop') }}" class="{{ 'active' if request.endpoint == 'shop' }}">Shop</a>
+        <a href="{{ url_for('cart_view') }}" class="{{ 'active' if request.endpoint in ('cart_view', 'checkout') }}">Cart{% if cart_count %}<span class="nav-pill" aria-label="{{ cart_count }} items">{{ cart_count }}</span>{% endif %}</a>
+        <a href="{{ url_for('my_orders') }}" class="{{ 'active' if request.endpoint in ('my_orders', 'my_order_detail') }}">My Orders</a>
+        <a href="{{ url_for('customer_account') }}" class="{{ 'active' if request.endpoint == 'customer_account' }}">My Account</a>
+      </nav>
+      <div class="nav-user">
+        <a href="{{ url_for('change_password') }}" class="user-link" title="Password &amp; email"><strong>{{ current_user }}</strong></a>
+        <form method="post" action="{{ url_for('logout') }}" class="logout-form">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <button type="submit" class="btn-logout">Log out</button>
+        </form>
+      </div>
+    </div>
+  </header>
+  {% elif request.endpoint in ('shop', 'cart_view') %}
+  <header class="topbar">
+    <div class="nav-wrap">
+      <div class="brand-group">
+        <a href="{{ url_for('shop') }}" class="brand" aria-label="{{ bakery_name }}">{{ saranya_wordmark('dark', show_bakery=true, size_class='header-wm') }}</a>
+        <span class="brand-caption">{{ bakery_caption }}</span>
+      </div>
+      <nav class="nav-links" aria-label="Store navigation">
+        <a href="{{ url_for('shop') }}" class="{{ 'active' if request.endpoint == 'shop' }}">Shop</a>
+        <a href="{{ url_for('cart_view') }}" class="{{ 'active' if request.endpoint == 'cart_view' }}">Cart{% if cart_count %}<span class="nav-pill" aria-label="{{ cart_count }} items">{{ cart_count }}</span>{% endif %}</a>
+        <a href="{{ url_for('customer_login') }}">Customer Sign In</a>
+        <a href="{{ url_for('customer_register') }}">Create Account</a>
+      </nav>
+      <div class="nav-user">
+        <a href="{{ url_for('login') }}" class="user-link">Owner Login</a>
+      </div>
+    </div>
+  </header>
+  {% endif %}
+
+  {% if active_theme %}
+  <section class="fest-banner no-print" aria-label="{{ active_theme.name }} greeting">
+    <div class="fest-banner-left">
+      {{ active_theme.artwork.left_primary }}
+      {{ active_theme.artwork.left_secondary }}
+    </div>
+    <div class="fest-banner-text">
+      <div class="fest-en">
+        {{ active_theme.en_greeting }}
+        {% if active_theme.is_preview %}<span class="fest-preview-chip">Preview</span>{% endif %}
+      </div>
+      <div class="fest-te" lang="te">{{ active_theme.te_greeting }}</div>
+      <div class="fest-sub">{{ active_theme.subtitle }}</div>
+    </div>
+    <div class="fest-banner-right">
+      {{ active_theme.artwork.right_primary }}
+      {{ active_theme.artwork.right_kite }}
+    </div>
+  </section>
   {% endif %}
 
   <main>
@@ -629,6 +1082,7 @@
     {% endfor %}
     {% block body %}{% endblock %}
   </main>
+  {% endblock %}
   <script nonce="{{ csp_nonce }}">
   (() => {
     document.addEventListener("submit", (e) => {
@@ -643,6 +1097,20 @@
         window.print();
       }
     });
+    {% if active_theme and active_theme.animations_enabled %}
+    const animKey = "fest-opened-{{ active_theme.key }}";
+    const reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (!reduced) {
+      try {
+        if (!sessionStorage.getItem(animKey)) {
+          document.body.classList.add("fest-anim-open");
+          sessionStorage.setItem(animKey, "1");
+        }
+      } catch {
+        document.body.classList.add("fest-anim-open");
+      }
+    }
+    {% endif %}
   })();
   </script>
 </body>

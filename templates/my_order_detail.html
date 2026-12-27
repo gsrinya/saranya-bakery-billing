@@ -1,0 +1,198 @@
+{% extends "base.html" %}
+{% block title %}Order #{{ bill.id }} — {{ bakery_name }}{% endblock %}
+{% block body %}
+<div class="actions no-print" style="max-width:620px; margin:0 auto 14px; justify-content:space-between;">
+  <a href="{{ url_for('my_orders') }}" class="btn btn-secondary btn-sm">&larr; My orders</a>
+  <div class="actions">
+    <a href="{{ url_for('download_customer_bill', bill_id=bill.id) }}" class="btn btn-sm">Download bill</a>
+    <button type="button" data-print class="btn btn-secondary btn-sm">Print</button>
+  </div>
+</div>
+
+<article class="card receipt" style="max-width:620px;">
+  <div class="receipt-head">
+    <h1>{{ bakery_name }}</h1>
+    <div class="receipt-caption">{{ bakery_caption }}</div>
+    <div class="muted" style="margin-top:4px;">Customer Order Receipt</div>
+    {% if bill.status == 'voided' or bill.order_status == 'cancelled' %}
+      <div class="void-stamp">CANCELLED</div>
+    {% endif %}
+  </div>
+
+  {% if bill.order_source == 'online' %}
+    {% set steps = ('new', 'preparing', 'ready', 'delivered') %}
+    {% if bill.order_status == 'cancelled' %}
+      <div class="flash error" style="font-size:0.9rem;">
+        Order cancelled{% if bill.void_reason %}: {{ bill.void_reason }}{% endif %}.
+      </div>
+    {% else %}
+      {% set cur_idx = steps.index(bill.order_status) if bill.order_status in steps else 0 %}
+      <div class="timeline" aria-label="Order status progress">
+        {% for st in steps %}
+          {% set idx = loop.index0 %}
+          <span class="tl-step {{ 'done' if idx < cur_idx else 'current' if idx == cur_idx else '' }}">
+            {{ order_status_labels[st] }}
+          </span>
+          {% if not loop.last %}<span class="tl-arrow" aria-hidden="true">&rarr;</span>{% endif %}
+        {% endfor %}
+      </div>
+    {% endif %}
+  {% endif %}
+
+  <div class="receipt-meta">
+    <span><strong>Order #:</strong> {{ bill.id }}</span>
+    <span><strong>Date:</strong> {{ bill.day }}</span>
+    <span><strong>Time:</strong> {{ bill.created_at[11:16] }}</span>
+  </div>
+  <div class="receipt-meta" style="margin-top:-4px;">
+    <span><strong>Fulfillment:</strong> {{ fulfillment_labels.get(bill.fulfillment_type, bill.fulfillment_type) }}</span>
+    <span>
+      <strong>Payment:</strong>
+      {{ payment_status_labels.get(bill.payment_status, bill.payment_status) }}
+      ({{ 'Razorpay' if bill.payment_method == 'razorpay' else 'Cash on pickup' if bill.payment_method == 'cash_on_pickup' else 'Cash' }})
+    </span>
+  </div>
+  {% if bill.delivery_address %}
+    <div style="font-size:0.88rem; margin-bottom:8px;"><strong>Delivery address:</strong> {{ bill.delivery_address }}</div>
+  {% endif %}
+  {% if bill.delivery_phone %}
+    <div style="font-size:0.88rem; margin-bottom:8px;"><strong>Phone:</strong> {{ bill.delivery_phone }}</div>
+  {% endif %}
+  {% if bill.order_notes %}
+    <div style="font-size:0.88rem; margin-bottom:8px;"><strong>Notes:</strong> {{ bill.order_notes }}</div>
+  {% endif %}
+  {% if can_pay_razorpay %}
+    <div class="flash info no-print" style="font-size:0.88rem;">
+      {% if razorpay_ready %}
+        <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px;">
+          <div>
+            <strong>Payment Due (Test Mode):</strong> {{ bill.total | inr }} via Razorpay. Your order is marked paid only after the server verifies the payment signature.
+          </div>
+          <button type="button" id="rzp-pay-btn" data-order-url="{{ url_for('create_razorpay_order_route', bill_id=bill.id) }}" data-verify-url="{{ url_for('verify_razorpay_payment_route', bill_id=bill.id) }}" data-csrf="{{ csrf_token }}">
+            Pay with Razorpay (Test Mode)
+          </button>
+        </div>
+        <div id="rzp-status" class="muted" style="margin-top:6px;" role="status"></div>
+      {% else %}
+        <strong>Payment is Unpaid.</strong> {{ razorpay_error }}
+      {% endif %}
+    </div>
+  {% endif %}
+  {% if bill.razorpay_payment_id and bill.payment_status == 'paid' %}
+    <div style="font-size:0.86rem; margin-bottom:8px;" class="gain"><strong>Paid via Razorpay</strong> · Ref: {{ bill.razorpay_payment_id }}</div>
+  {% endif %}
+
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Item</th>
+          <th class="num">Qty</th>
+          <th class="num">Rate</th>
+          <th class="num">Amount</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for item in items %}
+        <tr>
+          <td>
+            {{ item.product_name }}
+            {% if item.offer_name %}
+              <div class="muted" style="font-size:0.78rem;">Offer: {{ item.offer_name }} (−{{ item.offer_saving | inr }})</div>
+            {% endif %}
+          </td>
+          <td class="num">{{ item.qty }}</td>
+          <td class="num">{{ item.unit_price | inr }}</td>
+          <td class="num">{{ item.line_subtotal | inr }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <div class="totals-box" style="max-width:100%;">
+    <div class="totals-row"><span>Subtotal</span><span>{{ bill.subtotal | inr }}</span></div>
+    {% if bill.offer_saving and bill.offer_saving > 0 %}
+      <div class="totals-row gain"><span>Offer saving</span><span>−{{ bill.offer_saving | inr }}</span></div>
+    {% endif %}
+    {% if bill.discount_amount > 0 %}
+      <div class="totals-row"><span>Discount</span><span>−{{ bill.discount_amount | inr }}</span></div>
+    {% endif %}
+    <div class="totals-row"><span>Taxable amount</span><span>{{ bill.taxable_amount | inr }}</span></div>
+    <div class="totals-row"><span>Tax / GST ({{ "%.2f"|format(bill.tax_percent) }}%)</span><span>{{ bill.tax_amount | inr }}</span></div>
+    <div class="totals-row grand"><span>Grand Total</span><span>{{ bill.total | inr }}</span></div>
+  </div>
+
+  <div class="receipt-foot">Thank you for ordering from {{ bakery_name }}!</div>
+</article>
+
+{% if can_pay_razorpay and razorpay_ready %}
+<script src="https://checkout.razorpay.com/v1/checkout.js"></script>
+<script nonce="{{ csp_nonce }}">
+(() => {
+  const btn = document.getElementById("rzp-pay-btn");
+  const statusEl = document.getElementById("rzp-status");
+  if (!btn || !statusEl) return;
+  btn.addEventListener("click", async () => {
+    btn.disabled = true;
+    statusEl.textContent = "Creating Razorpay test order...";
+    try {
+      const csrf = btn.dataset.csrf;
+      const orderResp = await fetch(btn.dataset.orderUrl, {
+        method: "POST",
+        headers: { "X-CSRF-Token": csrf },
+      });
+      const orderData = await orderResp.json();
+      if (!orderResp.ok || !orderData.ok) {
+        statusEl.textContent = orderData.error || "Could not start payment.";
+        btn.disabled = false;
+        return;
+      }
+      const rzp = new Razorpay({
+        key: orderData.key_id,
+        amount: orderData.amount,
+        currency: orderData.currency,
+        name: orderData.name,
+        description: orderData.description,
+        order_id: orderData.order_id,
+        prefill: orderData.prefill || {},
+        theme: { color: "#4b3f8f" },
+        handler: async (response) => {
+          statusEl.textContent = "Verifying payment signature on server...";
+          const verifyResp = await fetch(btn.dataset.verifyUrl, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "X-CSRF-Token": csrf,
+            },
+            body: JSON.stringify({
+              razorpay_order_id: response.razorpay_order_id,
+              razorpay_payment_id: response.razorpay_payment_id,
+              razorpay_signature: response.razorpay_signature,
+            }),
+          });
+          const verifyData = await verifyResp.json();
+          if (verifyResp.ok && verifyData.ok) {
+            window.location.reload();
+          } else {
+            statusEl.textContent = verifyData.error || "Verification failed.";
+            btn.disabled = false;
+          }
+        },
+        modal: {
+          ondismiss: () => {
+            statusEl.textContent = "Payment cancelled. Order remains unpaid.";
+            btn.disabled = false;
+          },
+        },
+      });
+      rzp.open();
+    } catch (err) {
+      statusEl.textContent = "Network error while starting payment.";
+      btn.disabled = false;
+    }
+  });
+})();
+</script>
+{% endif %}
+{% endblock %}

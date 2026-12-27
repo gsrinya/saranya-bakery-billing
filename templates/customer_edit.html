@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}Edit {{ customer.name }} — {{ bakery_name }}{% endblock %}
+{% block body %}
+<div class="page-head">
+  <h1>Edit Customer</h1>
+  <a href="{{ url_for('customers') }}" class="btn btn-secondary btn-sm">&larr; Customers</a>
+</div>
+
+<div class="card" style="max-width: 520px;">
+  <p class="muted" style="margin-top:0;">Past bills keep the customer name saved when each bill was created.</p>
+  <form method="post" class="form-stack">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label class="field">
+      Customer name
+      <input type="text" name="name" value="{{ customer.name }}" required>
+    </label>
+    <label class="field">
+      Phone number (optional)
+      <input type="text" name="phone" inputmode="tel" value="{{ customer.phone or '' }}" placeholder="e.g. 9876543210">
+    </label>
+    <div class="actions">
+      <button type="submit">Save changes</button>
+      <a href="{{ url_for('customer_detail', cid=customer.id) }}" class="btn btn-secondary">Cancel</a>
+    </div>
+  </form>
+</div>
+{% endblock %}

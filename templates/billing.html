@@ -11,6 +11,35 @@
   <input type="hidden" name="idempotency_key" value="{{ idempotency_key }}">
 
   {% if products %}
+  <div class="form-grid" style="margin-bottom: 12px;">
+    <label class="field">
+      Customer
+      <select name="customer_id" id="customer_id" aria-label="Select customer">
+        <option value="">Walk-in customer</option>
+        {% for c in customers %}
+          <option value="{{ c.id }}">{{ c.name }}{% if c.phone %} ({{ c.phone }}){% endif %}{% if cust_tiers.get(c.id) == 'Star' %} ★ Star{% endif %}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <div style="display:flex; align-items:end; gap:6px; flex-wrap:wrap;">
+      <a href="{{ url_for('customers') }}" class="btn btn-secondary btn-sm btn-touch">+ Customers</a>
+      <a href="{{ url_for('offers_page') }}" class="btn btn-secondary btn-sm btn-touch">Offers</a>
+    </div>
+  </div>
+  {% if solemn %}
+    <div class="flash info" style="margin-bottom:10px;">
+      Solemn day ({{ solemn.name }}): festive offers are paused today.
+    </div>
+  {% elif active_offers %}
+    <div class="flash info" style="margin-bottom:10px; font-size:0.88rem;">
+      <strong>Active offers today (applied automatically on save):</strong>
+      {% for o in active_offers %}
+        <span class="badge {{ 'badge-star-only' if o.star_only else 'badge-offer' }}" style="margin-left:4px;">
+          {{ o.name }}{% if o.star_only %} (Star only){% endif %}
+        </span>
+      {% endfor %}
+    </div>
+  {% endif %}
   <div class="search-bar">
     <input type="text" id="item-search" placeholder="Search bakery items..." aria-label="Search bakery items">
     <button type="button" id="item-search-clear" class="btn-secondary btn-sm btn-touch">Clear</button>
@@ -29,7 +58,11 @@
       <tbody>
         {% for p in products %}
         <tr class="bill-row" data-search="{{ p.name|lower }}">
-          <td data-label="Item" class="full-row bill-item-head"><strong>{{ p.name }}</strong></td>
+          <td data-label="Item" class="full-row bill-item-head">
+            <strong>{{ p.name }}</strong>
+            {% if p.dietary_type == 'eggless' %}<span class="badge badge-eggless" style="font-size:0.72rem;">Eggless</span>
+            {% elif p.dietary_type == 'egg' %}<span class="badge badge-egg" style="font-size:0.72rem;">Egg</span>{% endif %}
+          </td>
           <td data-label="Price" class="num bill-item-meta">{{ p.price|inr }} <span class="badge mobile-only {{ 'low' if p.stock <= 3 }}" title="Stock left">{{ p.stock }} left</span></td>
           <td data-label="Stock" class="num desktop-only"><span class="badge {{ 'low' if p.stock <= 3 }}">{{ p.stock }}</span></td>
           <td data-label="Quantity" class="num bill-item-qty">

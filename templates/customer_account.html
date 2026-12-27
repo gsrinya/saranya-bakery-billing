@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+{% block title %}My Account — {{ bakery_name }}{% endblock %}
+{% block body %}
+<div class="page-head">
+  <div>
+    <h1>Welcome, {{ customer.name }}</h1>
+    <div class="muted">{{ customer.email }}{% if customer.phone %} · {{ customer.phone }}{% endif %}</div>
+  </div>
+  <div class="actions">
+    <a href="{{ url_for('change_password') }}" class="btn btn-secondary btn-sm">Password &amp; Email</a>
+    <a href="{{ url_for('my_orders') }}" class="btn btn-secondary btn-sm">My Orders</a>
+    <a href="{{ url_for('shop') }}" class="btn btn-sm">Browse Shop</a>
+  </div>
+</div>
+
+<div class="card">
+  <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:12px;">
+    <div>
+      <div class="muted" style="font-size:0.85rem;">Your Loyalty Status (last {{ settings.category_window_days }} days)</div>
+      <div style="margin-top:4px; display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+        <span class="badge {{ customer.badge_class }}" style="font-size:0.95rem; padding:5px 12px;">{{ customer.badge_label }}</span>
+        <strong>{{ customer.window_orders }} order{{ 's' if customer.window_orders != 1 else '' }} · {{ customer.window_spent | inr }} spent</strong>
+      </div>
+    </div>
+  </div>
+  <div class="progress-wrap" style="margin-top:12px;">
+    <div class="progress-track"><div class="progress-fill" style="width: {{ customer.orders_pct }}%;"></div></div>
+    <div class="progress-note">{{ customer.progress_text }}</div>
+  </div>
+</div>
+
+<div class="card">
+  <h2 style="margin-top:0;">Recent Orders &amp; Bills</h2>
+  {% if my_bills %}
+    <div class="table-wrap">
+      <table class="responsive">
+        <thead>
+          <tr>
+            <th>Order #</th>
+            <th>Date</th>
+            <th>Status</th>
+            <th class="num">Total</th>
+            <th>Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for b in my_bills %}
+            <tr>
+              <td data-label="Order #"><strong>#{{ b.id }}</strong></td>
+              <td data-label="Date">{{ b.day }}</td>
+              <td data-label="Status">
+                <span class="badge badge-st-{{ b.order_status }}">{{ order_status_labels.get(b.order_status, b.order_status) }}</span>
+              </td>
+              <td data-label="Total" class="num"><strong>{{ b.total | inr }}</strong></td>
+              <td data-label="Actions" class="stack-mobile">
+                <div class="actions" style="gap:4px;">
+                  <a href="{{ url_for('my_order_detail', bill_id=b.id) }}" class="btn btn-secondary btn-sm">View</a>
+                  <a href="{{ url_for('download_customer_bill', bill_id=b.id) }}" class="btn btn-secondary btn-sm">Download</a>
+                </div>
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <div class="empty">
+      <p>You haven't placed any orders yet.</p>
+      <a href="{{ url_for('shop') }}" class="btn">Start Shopping</a>
+    </div>
+  {% endif %}
+</div>
+{% endblock %}

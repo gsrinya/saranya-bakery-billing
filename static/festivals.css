@@ -1,0 +1,296 @@
+/* Offline festive CSS layer — All South Indian & Multi-faith themes
+ * Rules:
+ * - Never blocks buttons or inputs (pointer-events: none on decorative layers).
+ * - Short, gentle motion only — zero flashing, zero sound.
+ * - Full respect for prefers-reduced-motion, animations toggle, and solemn days.
+ * - High-contrast text on crisp white cards.
+ */
+
+/* Shared festive banner */
+.fest-banner {
+  position: relative;
+  overflow: hidden;
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 18px;
+  margin: 0 auto;
+  max-width: 1140px;
+  border-radius: 0 0 14px 14px;
+  border: 1.5px solid var(--fest-border, #f59e0b);
+  border-top: 0;
+  background: var(--fest-banner-bg, linear-gradient(135deg, #fff3d6 0%, #ffedd5 100%));
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.06);
+  color: var(--fest-ink, #431407);
+}
+.fest-banner-left, .fest-banner-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  pointer-events: none;
+}
+.fest-art {
+  display: block;
+  width: 56px;
+  height: 56px;
+  flex-shrink: 0;
+  pointer-events: none;
+}
+.fest-kite { width: 44px; height: 60px; }
+.fest-banner-text { text-align: center; min-width: 0; }
+.fest-en { font-size: 1.18rem; font-weight: 800; color: var(--fest-en, #7c2d12); line-height: 1.25; }
+.fest-te { font-size: 1.05rem; font-weight: 700; color: var(--fest-te, #9a3412); line-height: 1.35; }
+.fest-sub { font-size: 0.82rem; color: var(--fest-sub, #5c2d16); margin-top: 2px; }
+.fest-preview-chip {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #1f2233;
+  color: #fff;
+  font-size: 0.7rem;
+  font-weight: 700;
+  vertical-align: middle;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+/* 1. SANKRANTI / PONGAL */
+body.theme-sankranti {
+  --brand: #9a3412; --brand-dark: #7c2d12; --bg: #fff8eb; --border: #e9d2aa;
+  --fest-border: #f59e0b; --fest-en: #7c2d12; --fest-te: #9a3412; --fest-sub: #5c2d16;
+  --fest-banner-bg: linear-gradient(135deg, #fff3d6 0%, #ffedd5 55%, #fef3c7 100%);
+  background: radial-gradient(circle at top left, rgba(251, 191, 36, 0.16), transparent 36%), var(--bg);
+}
+body.theme-sankranti header.topbar {
+  background: linear-gradient(90deg, #7c2d12 0%, #b45309 55%, #9a3412 100%);
+  border-bottom: 3px solid #facc15;
+}
+
+/* 2. UGADI (mango green & turmeric gold) */
+body.theme-ugadi {
+  --brand: #166534; --brand-dark: #14532d; --bg: #f4fbe9; --border: #cbe2b0;
+  --fest-border: #65a30d; --fest-en: #14532d; --fest-te: #3f6212; --fest-sub: #365314;
+  --fest-banner-bg: linear-gradient(135deg, #ecfccb 0%, #fef9c3 60%, #dcfce7 100%);
+  background: radial-gradient(circle at top right, rgba(250, 204, 21, 0.18), transparent 36%), var(--bg);
+}
+body.theme-ugadi header.topbar {
+  background: linear-gradient(90deg, #14532d 0%, #166534 60%, #3f6212 100%);
+  border-bottom: 3px solid #facc15;
+}
+
+/* 3. VINAYAKA CHAVITHI (sindoor red, marigold & leaf green) */
+body.theme-vinayaka {
+  --brand: #9f1239; --brand-dark: #881337; --bg: #fff6f2; --border: #efc8b8;
+  --fest-border: #ea580c; --fest-en: #881337; --fest-te: #9a3412; --fest-sub: #5c1f2c;
+  --fest-banner-bg: linear-gradient(135deg, #ffe4e6 0%, #ffedd5 55%, #fef3c7 100%);
+  background: radial-gradient(circle at top left, rgba(244, 63, 94, 0.12), transparent 35%), var(--bg);
+}
+body.theme-vinayaka header.topbar {
+  background: linear-gradient(90deg, #881337 0%, #b45309 100%);
+  border-bottom: 3px solid #facc15;
+}
+
+/* 4. ONAM (kasavu cream, gold & Kerala green) */
+body.theme-onam {
+  --brand: #854d0e; --brand-dark: #713f12; --bg: #fdfbf2; --border: #e7dcaf;
+  --fest-border: #d97706; --fest-en: #713f12; --fest-te: #166534; --fest-sub: #4d3b14;
+  --fest-banner-bg: linear-gradient(135deg, #fefce8 0%, #fef3c7 55%, #ecfdf5 100%);
+  background: radial-gradient(circle at top right, rgba(234, 179, 8, 0.14), transparent 36%), var(--bg);
+}
+body.theme-onam header.topbar {
+  background: linear-gradient(90deg, #713f12 0%, #a16207 55%, #166534 100%);
+  border-bottom: 3px solid #facc15;
+}
+
+/* 5. DASARA (royal magenta-maroon & marigold) */
+body.theme-dasara {
+  --brand: #831843; --brand-dark: #6b1335; --bg: #fdf4f8; --border: #e7c5d5;
+  --fest-border: #f59e0b; --fest-en: #6b1335; --fest-te: #9a3412; --fest-sub: #541731;
+  --fest-banner-bg: linear-gradient(135deg, #fce7f3 0%, #ffedd5 55%, #fef3c7 100%);
+  background: radial-gradient(circle at top left, rgba(219, 39, 119, 0.12), transparent 36%), var(--bg);
+}
+body.theme-dasara header.topbar {
+  background: linear-gradient(90deg, #6b1335 0%, #9d174d 55%, #b45309 100%);
+  border-bottom: 3px solid #facc15;
+}
+
+/* 6. DEEPAVALI (midnight indigo, warm diya gold) */
+body.theme-deepavali {
+  --brand: #312e81; --brand-dark: #1e1b4b; --bg: #f6f4ff; --border: #cbc5ea;
+  --fest-border: #f59e0b; --fest-en: #fef3c7; --fest-te: #fde68a; --fest-sub: #e0e7ff;
+  --fest-banner-bg: linear-gradient(135deg, #1e1b4b 0%, #312e81 55%, #4338ca 100%);
+  background: radial-gradient(circle at top right, rgba(250, 204, 21, 0.14), transparent 36%), var(--bg);
+}
+body.theme-deepavali header.topbar {
+  background: linear-gradient(90deg, #1e1b4b 0%, #312e81 65%, #3730a3 100%);
+  border-bottom: 3px solid #facc15;
+}
+body.theme-deepavali .fest-preview-chip { background: #fef08a; color: #1e1b4b; }
+
+/* 7. EID AL-FITR (emerald teal & crescent gold) */
+body.theme-eid_fitr {
+  --brand: #0f766e; --brand-dark: #115e59; --bg: #f1fbf9; --border: #b6ded7;
+  --fest-border: #d97706; --fest-en: #ecfdf5; --fest-te: #fef08a; --fest-sub: #ccfbf1;
+  --fest-banner-bg: linear-gradient(135deg, #115e59 0%, #0f766e 60%, #0d9488 100%);
+}
+body.theme-eid_fitr header.topbar {
+  background: linear-gradient(90deg, #115e59 0%, #0f766e 100%);
+  border-bottom: 3px solid #facc15;
+}
+body.theme-eid_fitr .fest-preview-chip { background: #fef08a; color: #115e59; }
+
+/* 8. CHRISTMAS (pine green & crimson) */
+body.theme-christmas {
+  --brand: #166534; --brand-dark: #14532d; --bg: #f4faf6; --border: #c2dccb;
+  --fest-border: #dc2626; --fest-en: #fef2f2; --fest-te: #fef08a; --fest-sub: #dcfce7;
+  --fest-banner-bg: linear-gradient(135deg, #14532d 0%, #166534 55%, #991b1b 100%);
+}
+body.theme-christmas header.topbar {
+  background: linear-gradient(90deg, #14532d 0%, #166534 55%, #991b1b 100%);
+  border-bottom: 3px solid #facc15;
+}
+body.theme-christmas .fest-preview-chip { background: #fef08a; color: #14532d; }
+
+/* SOLEMN DAY (calm, respectful, ZERO animations, ZERO offers) */
+body.theme-solemn {
+  --brand: #334155; --brand-dark: #1e293b; --bg: #f4f5f7; --border: #cbd5e1;
+  --fest-border: #94a3b8; --fest-en: #1e293b; --fest-te: #334155; --fest-sub: #475569;
+  --fest-banner-bg: #eef2f6;
+}
+body.theme-solemn header.topbar { background: #334155; border-bottom: 2px solid #94a3b8; }
+body.theme-solemn .fest-banner { grid-template-columns: 1fr; }
+
+/* Dietary & Offer Badges (text + shape, never colour alone) */
+.badge-eggless { background: #e7f6ec; color: #14532d; border: 1.5px solid #16a34a; white-space: nowrap; }
+.badge-egg { background: #fef3c7; color: #78350f; border: 1.5px solid #d97706; white-space: nowrap; }
+.badge-lunar { background: #eef2ff; color: #312e81; border: 1px solid #818cf8; white-space: nowrap; }
+.badge-solemn { background: #e2e8f0; color: #1e293b; border: 1px solid #64748b; white-space: nowrap; }
+.badge-offer { background: #ffe4e6; color: #9f1239; border: 1px solid #fb7185; white-space: nowrap; }
+.badge-star-only { background: #fff3c4; color: #6b4700; border: 1.5px solid #c9920e; white-space: nowrap; }
+
+/* Shared Gentle Non-Blocking Animations (no flash, no sound) */
+@keyframes festBannerEnter {
+  0% { opacity: 0; transform: translateY(-10px); }
+  100% { opacity: 1; transform: translateY(0); }
+}
+@keyframes festKiteSway {
+  0% { transform: translateY(10px) rotate(-6deg); opacity: 0.25; }
+  50% { transform: translateY(-4px) rotate(4deg); opacity: 1; }
+  100% { transform: translateY(0) rotate(0deg); opacity: 1; }
+}
+@keyframes festMugguTurn {
+  0% { transform: scale(0.88) rotate(-14deg); opacity: 0.3; }
+  100% { transform: scale(1) rotate(0deg); opacity: 1; }
+}
+@keyframes festBloom {
+  0% { transform: scale(0.75); opacity: 0.25; }
+  65% { transform: scale(1.04); opacity: 1; }
+  100% { transform: scale(1); opacity: 1; }
+}
+@keyframes festSteamRise {
+  0% { transform: translateY(4px); opacity: 0.35; }
+  50% { transform: translateY(-3px); opacity: 0.9; }
+  100% { transform: translateY(-6px); opacity: 0.45; }
+}
+
+body.fest-anim-open .fest-banner { animation: festBannerEnter 0.65s ease-out both; }
+body.fest-anim-open .fest-kite,
+body.fest-anim-open .fest-sway { animation: festKiteSway 1.9s ease-out both; }
+body.fest-anim-open .fest-muggu { animation: festMugguTurn 1.2s ease-out both; }
+body.fest-anim-open .fest-bloom { animation: festBloom 1.5s ease-out both; }
+body.fest-anim-open .fest-steam { animation: festSteamRise 2.1s ease-in-out 1 both; }
+
+/* Bill-saved micro-animation (plays once right after save) */
+.fest-celebrate {
+  position: relative;
+  height: 0;
+  overflow: visible;
+  pointer-events: none;
+  z-index: 30;
+}
+.fest-celebrate-row {
+  position: absolute;
+  left: 0; right: 0; top: -52px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 0 24px;
+  pointer-events: none;
+}
+.fest-pop-item,
+.fest-celebrate-muggu .fest-art {
+  width: 34px; height: 40px; opacity: 0; pointer-events: none;
+}
+@keyframes festBillPop {
+  0% { opacity: 0; transform: translateY(8px) scale(0.75); }
+  25% { opacity: 0.95; transform: translateY(-4px) scale(1); }
+  75% { opacity: 0.85; transform: translateY(-10px) scale(0.95); }
+  100% { opacity: 0; transform: translateY(-16px) scale(0.85); }
+}
+.fest-celebrate .fest-pop-item,
+.fest-celebrate .fest-celebrate-muggu .fest-art {
+  animation: festBillPop 1.6s ease-out both;
+}
+
+/* Settings festival date table */
+.fest-date-row {
+  display: grid;
+  grid-template-columns: 1.4fr 0.6fr 1fr 1fr;
+  gap: 10px;
+  align-items: center;
+  padding: 8px 0;
+  border-bottom: 1px dashed var(--border);
+}
+.fest-date-row:last-child { border-bottom: 0; }
+.fest-date-head {
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  color: var(--muted);
+  border-bottom: 1px solid var(--border);
+}
+
+/* Mobile tweaks */
+@media (max-width: 640px) {
+  .fest-banner {
+    grid-template-columns: 1fr;
+    text-align: center;
+    padding: 10px 12px;
+    gap: 8px;
+    border-radius: 0;
+    border-left: 0;
+    border-right: 0;
+  }
+  .fest-banner-left, .fest-banner-right { justify-content: center; }
+  .fest-art { width: 44px; height: 44px; }
+  .fest-kite { width: 34px; height: 46px; }
+  .fest-en { font-size: 1.05rem; }
+  .fest-te { font-size: 0.96rem; }
+  .fest-date-row { grid-template-columns: 1fr 1fr; }
+  .fest-date-head { display: none; }
+}
+
+/* Print: keep receipts crisp */
+@media print {
+  .fest-banner, .fest-celebrate { display: none !important; }
+  body { background: #fff !important; }
+}
+
+/* Strictly respect device reduced-motion setting */
+@media (prefers-reduced-motion: reduce) {
+  body.fest-anim-open .fest-banner,
+  body.fest-anim-open .fest-kite,
+  body.fest-anim-open .fest-sway,
+  body.fest-anim-open .fest-muggu,
+  body.fest-anim-open .fest-bloom,
+  body.fest-anim-open .fest-steam,
+  .fest-celebrate .fest-pop-item,
+  .fest-celebrate .fest-celebrate-muggu .fest-art {
+    animation: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+  }
+  .fest-celebrate { display: none !important; }
+}

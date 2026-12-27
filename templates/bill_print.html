@@ -4,12 +4,24 @@
 <div class="actions no-print" style="max-width:560px; margin:0 auto 14px; justify-content:space-between;">
   <a href="{{ url_for('billing') }}" class="btn btn-secondary btn-sm">&larr; New bill</a>
   <div class="actions">
+    {% if bill.order_source == 'online' %}
+      <a href="{{ url_for('admin_orders') }}" class="btn btn-secondary btn-sm">Online orders</a>
+    {% endif %}
     <a href="{{ url_for('bills') }}" class="btn btn-secondary btn-sm">All bills</a>
     <button type="button" data-print class="btn-sm">Print bill</button>
   </div>
 </div>
 
 <article class="card receipt">
+  {% if celebrate and active_theme and active_theme.animations_enabled %}
+  <div class="fest-celebrate no-print" aria-hidden="true">
+    <div class="fest-celebrate-row">
+      {{ active_theme.artwork.celebrate_1 }}
+      <span class="fest-celebrate-muggu">{{ active_theme.artwork.celebrate_2 }}</span>
+      {{ active_theme.artwork.celebrate_3 }}
+    </div>
+  </div>
+  {% endif %}
   <div class="receipt-head">
     <h1>{{ bakery_name }}</h1>
     <div class="receipt-caption">{{ bakery_caption }}</div>
@@ -23,6 +35,21 @@
     <span><strong>Bill #:</strong> {{ bill.id }}</span>
     <span><strong>Date:</strong> {{ bill.day }}</span>
     <span><strong>Time:</strong> {{ bill.created_at[11:16] }}</span>
+  </div>
+  <div class="receipt-meta" style="margin-top:-4px;">
+    <span>
+      <strong>Customer:</strong>
+      {% if bill.customer_name %}
+        {% if bill.customer_id %}<a href="{{ url_for('customer_detail', cid=bill.customer_id) }}">{{ bill.customer_name }}</a>{% else %}{{ bill.customer_name }}{% endif %}
+      {% else %}
+        Walk-in customer
+      {% endif %}
+    </span>
+    <span>
+      <span class="badge {{ 'badge-bulk' if is_bulk else 'badge-regular' }}">
+        {{ 'Bulk order' if is_bulk else 'Regular order' }} ({{ item_count }} item{{ '' if item_count == 1 else 's' }})
+      </span>
+    </span>
   </div>
 
   <div class="table-wrap">
@@ -38,7 +65,12 @@
       <tbody>
         {% for item in items %}
         <tr>
-          <td>{{ item.product_name }}</td>
+          <td>
+            {{ item.product_name }}
+            {% if item.offer_name %}
+              <div class="muted" style="font-size:0.78rem;">Offer: {{ item.offer_name }} (−{{ item.offer_saving|inr }})</div>
+            {% endif %}
+          </td>
           <td class="num">{{ item.qty }}</td>
           <td class="num">{{ item.unit_price|inr }}</td>
           <td class="num">{{ item.line_subtotal|inr }}</td>
@@ -53,6 +85,12 @@
       <span>Subtotal</span>
       <span>{{ bill.subtotal|inr }}</span>
     </div>
+    {% if bill.offer_saving and bill.offer_saving > 0 %}
+    <div class="totals-row gain">
+      <span>Festival / Combo offer saving</span>
+      <span>−{{ bill.offer_saving|inr }}</span>
+    </div>
+    {% endif %}
     {% if bill.discount_amount > 0 %}
     <div class="totals-row">
       <span>
@@ -74,10 +112,96 @@
       <span>Grand Total</span>
       <span>{{ bill.total|inr }}</span>
     </div>
+    {% if (bill.offer_saving or 0) + (bill.discount_amount or 0) > 0 %}
+    <div class="totals-row gain" style="font-size:0.9rem; margin-top:4px;">
+      <span>Total savings on this bill</span>
+      <span>{{ ((bill.offer_saving or 0) + (bill.discount_amount or 0))|inr }}</span>
+    </div>
+    {% endif %}
   </div>
 
   <div class="receipt-foot">Thank you for visiting {{ bakery_name }}! Please come again.</div>
 </article>
+
+{% if bill.order_source == 'online' %}
+<div class="card no-print" style="max-width:560px; margin:14px auto 0;">
+  <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+    <strong>Online Order Controls</strong>
+    <span class="badge badge-st-{{ bill.order_status }}">{{ order_status_labels.get(bill.order_status, bill.order_status) }}</span>
+  </div>
+  <div style="font-size:0.9rem; display:grid; gap:4px; margin-bottom:12px;">
+    <div><strong>Fulfillment:</strong> {{ fulfillment_labels.get(bill.fulfillment_type, bill.fulfillment_type) }}</div>
+    <div>
+      <strong>Payment:</strong>
+      {{ payment_status_labels.get(bill.payment_status, bill.payment_status) }}
+      ({{ 'Razorpay' if bill.payment_method == 'razorpay' else 'Cash on pickup' if bill.payment_method == 'cash_on_pickup' else 'Cash' }})
+      {% if bill.razorpay_payment_id %}<span class="muted"> · Ref: {{ bill.razorpay_payment_id }}</span>{% endif %}
+    </div>
+    {% if bill.delivery_phone %}<div><strong>Contact phone:</strong> {{ bill.delivery_phone }}</div>{% endif %}
+    {% if bill.delivery_address %}<div><strong>Delivery address:</strong> {{ bill.delivery_address }}</div>{% endif %}
+    {% if bill.order_notes %}<div><strong>Customer notes:</strong> {{ bill.order_notes }}</div>{% endif %}
+    {% if bill.status == 'voided' and bill.payment_status == 'paid' %}
+      <div class="loss" style="margin-top:4px;">Payment was received earlier — handle refund manually if needed.</div>
+    {% endif %}
+  </div>
+  {% if allowed_next or (bill.status == 'active' and bill.payment_method == 'cash_on_pickup' and bill.payment_status != 'paid') %}
+  <div class="actions">
+    {% for nxt in allowed_next %}
+      {% if nxt == 'cancelled' %}
+      <form method="post" action="{{ url_for('update_online_order_status', bill_id=bill.id) }}" class="inline-form" data-confirm="Cancel Online Order #{{ bill.id }}? Stock will be restored and it will be excluded from reports.">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <input type="hidden" name="new_status" value="cancelled">
+        <input type="hidden" name="next" value="{{ url_for('view_bill', bill_id=bill.id) }}">
+        <button type="submit" class="btn-danger btn-sm">Cancel order</button>
+      </form>
+      {% else %}
+      <form method="post" action="{{ url_for('update_online_order_status', bill_id=bill.id) }}" class="inline-form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <input type="hidden" name="new_status" value="{{ nxt }}">
+        <input type="hidden" name="next" value="{{ url_for('view_bill', bill_id=bill.id) }}">
+        <button type="submit" class="btn-sm">Mark {{ order_status_labels[nxt] }}</button>
+      </form>
+      {% endif %}
+    {% endfor %}
+    {% if bill.status == 'active' and bill.payment_method == 'cash_on_pickup' and bill.payment_status != 'paid' %}
+      <form method="post" action="{{ url_for('mark_cash_order_paid', bill_id=bill.id) }}" class="inline-form" data-confirm="Confirm cash payment received for Order #{{ bill.id }}?">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <input type="hidden" name="next" value="{{ url_for('view_bill', bill_id=bill.id) }}">
+        <button type="submit" class="btn-secondary btn-sm">Mark Paid (Cash)</button>
+      </form>
+    {% endif %}
+  </div>
+  {% endif %}
+</div>
+{% endif %}
+
+<div class="card no-print" style="max-width:560px; margin:14px auto 0;">
+  <strong>Send Bill to Customer</strong>
+  {% if bill.emailed_at %}
+    <div class="gain" style="font-size:0.84rem; margin-top:4px;">Last emailed: {{ bill.emailed_at[:16]|replace('T', ' ') }}</div>
+  {% elif bill.email_error %}
+    <div class="loss" style="font-size:0.84rem; margin-top:4px;">Last email error: {{ bill.email_error }}</div>
+  {% endif %}
+  {% if not smtp_ready %}
+    <div class="muted" style="font-size:0.82rem; margin-top:4px;">SMTP is not configured yet (set <code>SMTP_HOST</code> and <code>SMTP_FROM</code> env vars to send live emails).</div>
+  {% endif %}
+  <form method="post" action="{{ url_for('email_customer_bill', bill_id=bill.id) }}" class="form-grid" style="margin-top:10px; grid-template-columns: 1fr auto;">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="next" value="{{ url_for('view_bill', bill_id=bill.id) }}">
+    <label class="field">
+      Customer email
+      <input type="email" name="recipient_email" value="{{ bill.customer_email or '' }}" required placeholder="customer@example.com">
+    </label>
+    <button type="submit" class="btn-sm btn-touch">Email Bill</button>
+  </form>
+  <div class="actions" style="margin-top:10px;">
+    {% if whatsapp_url %}
+      <a href="{{ whatsapp_url }}" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-sm">Share on WhatsApp</a>
+    {% else %}
+      <span class="muted" style="font-size:0.82rem;">Add a customer phone number to enable WhatsApp sharing.</span>
+    {% endif %}
+  </div>
+</div>
 
 {% if bill.status == 'voided' %}
 <div class="card no-print" style="max-width:560px; margin:14px auto 0; border-color:#f3c2be; background:#fdeceb;">

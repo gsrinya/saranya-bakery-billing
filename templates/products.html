@@ -5,25 +5,54 @@
 
 <div class="card">
   <h2 style="margin-top:0;">Add new product</h2>
-  <form method="post" class="form-grid">
+  <form method="post" class="form-stack">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <label class="field">
-      Item name
-      <input type="text" name="name" placeholder="e.g. Veg Puff" required>
-    </label>
-    <label class="field">
-      Cost (₹)
-      <input type="number" name="cost" step="0.01" min="0" inputmode="decimal" placeholder="10.00" required>
-    </label>
-    <label class="field">
-      Selling price (₹)
-      <input type="number" name="price" step="0.01" min="0" inputmode="decimal" placeholder="20.00" required>
-    </label>
-    <label class="field">
-      Stock
-      <input type="number" name="stock" step="1" min="0" inputmode="numeric" placeholder="20" required>
-    </label>
-    <button type="submit" class="mobile-full">Add product</button>
+    <div class="form-grid">
+      <label class="field">
+        Item name
+        <input type="text" name="name" placeholder="e.g. Sweet Pongal Cup" required>
+      </label>
+      <label class="field">
+        Cost (₹)
+        <input type="number" name="cost" step="0.01" min="0" inputmode="decimal" placeholder="10.00" required>
+      </label>
+      <label class="field">
+        Selling price (₹)
+        <input type="number" name="price" step="0.01" min="0" inputmode="decimal" placeholder="20.00" required>
+      </label>
+      <label class="field">
+        Stock
+        <input type="number" name="stock" step="1" min="0" inputmode="numeric" placeholder="20" required>
+      </label>
+    </div>
+    <div class="form-grid">
+      <label class="field">
+        Dietary label
+        <select name="dietary_type">
+          <option value="standard">Standard</option>
+          <option value="eggless">Eggless</option>
+          <option value="egg">Contains Egg</option>
+        </select>
+      </label>
+      <label class="field">
+        Festival special (optional)
+        <select name="festival_key">
+          <option value="">Regular item</option>
+          {% for fk in fest_keys %}
+            <option value="{{ fk.theme_key }}">{{ fk.name }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label class="field">
+        Available from (optional)
+        <input type="date" name="available_from">
+      </label>
+      <label class="field">
+        Available to (optional)
+        <input type="date" name="available_to">
+      </label>
+    </div>
+    <div><button type="submit" class="mobile-full">Add product</button></div>
   </form>
 </div>
 
@@ -46,7 +75,14 @@
       <tbody>
         {% for p in products %}
         <tr>
-          <td data-label="Item" class="full-row"><strong>{{ p.name }}</strong></td>
+          <td data-label="Item" class="full-row">
+            <strong>{{ p.name }}</strong>
+            {% if p.dietary_type == 'eggless' %}<span class="badge badge-eggless" style="font-size:0.72rem;">Eggless</span>
+            {% elif p.dietary_type == 'egg' %}<span class="badge badge-egg" style="font-size:0.72rem;">Egg</span>{% endif %}
+            {% if p.available_from or p.available_to %}
+              <div class="muted" style="font-size:0.76rem;">Special: {{ p.available_from or 'any' }} &rarr; {{ p.available_to or 'any' }}</div>
+            {% endif %}
+          </td>
           <td data-label="Cost" class="num">{{ p.cost|inr }}</td>
           <td data-label="Price" class="num">
             {{ p.price|inr }}

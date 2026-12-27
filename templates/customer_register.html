@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% from "_brand_logo.html" import saranya_wordmark %}
+{% block title %}Create Customer Account — {{ bakery_name }}{% endblock %}
+{% block body %}
+<div class="card auth-card">
+  <h1 style="margin-bottom:4px;">{{ saranya_wordmark('light', show_bakery=true, size_class='auth-wm') }}</h1>
+  <div class="receipt-caption" style="margin-bottom:10px;">Create Customer Account</div>
+  <p class="muted">Register to order online, track order status, earn loyalty badges, and download your bills.</p>
+  <form method="post" class="form-stack">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="next" value="{{ next_url }}">
+    <label class="field">
+      Full name
+      <input type="text" name="name" value="{{ form.name }}" minlength="2" required autocomplete="name" autofocus>
+    </label>
+    <label class="field">
+      Email address
+      <input type="email" name="email" value="{{ form.email }}" required autocomplete="email" placeholder="you@example.com">
+    </label>
+    <label class="field">
+      Phone number (optional)
+      <input type="tel" name="phone" value="{{ form.phone }}" autocomplete="tel" placeholder="10-digit mobile number">
+    </label>
+    <label class="field">
+      Password (at least 6 characters)
+      <input type="password" name="password" minlength="6" required autocomplete="new-password">
+    </label>
+    <label class="field">
+      Confirm password
+      <input type="password" name="confirm_password" minlength="6" required autocomplete="new-password">
+    </label>
+    <button type="submit" class="mobile-full">Create account</button>
+  </form>
+  <div class="auth-links">
+    <a href="{{ url_for('customer_login', next=next_url) }}">Already have an account? Sign in</a>
+    <a href="{{ url_for('shop') }}">Back to shop</a>
+  </div>
+</div>
+{% endblock %}

@@ -1,0 +1,190 @@
+{% extends "base.html" %}
+{% block title %}Online Orders — {{ bakery_name }}{% endblock %}
+{% block body %}
+<div class="page-head">
+  <div>
+    <h1>Online Orders</h1>
+    <div class="muted">Manage pickup and delivery orders from New through Delivered or Cancelled.</div>
+  </div>
+  <div class="actions">
+    <a href="{{ url_for('bills') }}" class="btn btn-secondary btn-sm">All Bills</a>
+    <a href="{{ url_for('billing') }}" class="btn btn-sm">+ In-store Bill</a>
+  </div>
+</div>
+
+<div class="kpi-grid">
+  <a href="{{ url_for('admin_orders', status='new') }}" class="kpi" style="text-decoration:none; color:inherit;">
+    <div class="kpi-label">New</div>
+    <div class="kpi-val">{{ status_counts.new }}</div>
+  </a>
+  <a href="{{ url_for('admin_orders', status='preparing') }}" class="kpi" style="text-decoration:none; color:inherit;">
+    <div class="kpi-label">Preparing</div>
+    <div class="kpi-val">{{ status_counts.preparing }}</div>
+  </a>
+  <a href="{{ url_for('admin_orders', status='ready') }}" class="kpi" style="text-decoration:none; color:inherit;">
+    <div class="kpi-label">Ready</div>
+    <div class="kpi-val">{{ status_counts.ready }}</div>
+  </a>
+  <a href="{{ url_for('admin_orders', status='delivered') }}" class="kpi" style="text-decoration:none; color:inherit;">
+    <div class="kpi-label">Delivered</div>
+    <div class="kpi-val">{{ status_counts.delivered }}</div>
+  </a>
+  <a href="{{ url_for('admin_orders', status='cancelled') }}" class="kpi" style="text-decoration:none; color:inherit;">
+    <div class="kpi-label">Cancelled</div>
+    <div class="kpi-val">{{ status_counts.cancelled }}</div>
+  </a>
+</div>
+
+<form method="get" class="card form-grid">
+  <label class="field">
+    Status
+    <select name="status">
+      <option value="all" {{ 'selected' if status_filter == 'all' }}>All statuses</option>
+      {% for st in ('new', 'preparing', 'ready', 'delivered', 'cancelled') %}
+        <option value="{{ st }}" {{ 'selected' if status_filter == st }}>{{ order_status_labels[st] }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <label class="field">
+    Fulfillment
+    <select name="fulfillment">
+      <option value="all" {{ 'selected' if fulfill_filter == 'all' }}>Pickup &amp; Delivery</option>
+      <option value="pickup" {{ 'selected' if fulfill_filter == 'pickup' }}>Pickup</option>
+      <option value="delivery" {{ 'selected' if fulfill_filter == 'delivery' }}>Delivery</option>
+    </select>
+  </label>
+  <label class="field">
+    Payment
+    <select name="payment_status">
+      <option value="all" {{ 'selected' if pay_filter == 'all' }}>All payments</option>
+      <option value="unpaid" {{ 'selected' if pay_filter == 'unpaid' }}>Unpaid</option>
+      <option value="cash_on_pickup" {{ 'selected' if pay_filter == 'cash_on_pickup' }}>Cash on pickup</option>
+      <option value="paid" {{ 'selected' if pay_filter == 'paid' }}>Paid</option>
+      <option value="refunded" {{ 'selected' if pay_filter == 'refunded' }}>Refunded</option>
+    </select>
+  </label>
+  <label class="field">
+    From
+    <input type="date" name="from" value="{{ from_day }}">
+  </label>
+  <label class="field">
+    To
+    <input type="date" name="to" value="{{ to_day }}">
+  </label>
+  <div class="actions">
+    <button type="submit" class="btn-secondary btn-touch">Filter</button>
+    {% if status_filter != 'all' or fulfill_filter != 'all' or pay_filter != 'all' or from_day or to_day %}
+      <a href="{{ url_for('admin_orders') }}" class="btn btn-secondary btn-touch">Clear</a>
+    {% endif %}
+  </div>
+</form>
+
+<div class="card">
+  {% if orders %}
+  <div class="table-wrap">
+    <table class="responsive">
+      <thead>
+        <tr>
+          <th>Order #</th>
+          <th>Date</th>
+          <th>Customer</th>
+          <th>Fulfillment</th>
+          <th>Payment</th>
+          <th>Status</th>
+          <th class="num">Total</th>
+          <th>Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for o in orders %}
+        <tr class="{{ 'row-voided' if o.status == 'voided' }}">
+          <td data-label="Order #">
+            <strong>#{{ o.id }}</strong>
+            <div class="muted" style="font-size:0.78rem;">{{ o.item_count }} item{{ '' if o.item_count == 1 else 's' }}{% if o.is_bulk %} · Bulk{% endif %}</div>
+          </td>
+          <td data-label="Date">{{ o.day }}<div class="muted" style="font-size:0.78rem;">{{ o.created_at[11:16] }}</div></td>
+          <td data-label="Customer" class="stack-mobile">
+            {% if o.customer_id %}
+              <a href="{{ url_for('customer_detail', cid=o.customer_id) }}"><strong>{{ o.customer_name or 'Customer' }}</strong></a>
+            {% else %}
+              {{ o.customer_name or 'Customer' }}
+            {% endif %}
+            {% if o.delivery_phone or o.customer_phone %}
+              <div class="muted" style="font-size:0.78rem;">{{ o.delivery_phone or o.customer_phone }}</div>
+            {% endif %}
+            {% if o.fulfillment_type == 'delivery' and o.delivery_address %}
+              <div class="muted" style="font-size:0.78rem; max-width:210px;">{{ o.delivery_address }}</div>
+            {% endif %}
+          </td>
+          <td data-label="Fulfillment">
+            <span class="badge">{{ fulfillment_labels.get(o.fulfillment_type, o.fulfillment_type) }}</span>
+          </td>
+          <td data-label="Payment">
+            {% if o.payment_status == 'paid' %}
+              <span class="badge ok">Paid</span>
+            {% elif o.payment_status == 'cash_on_pickup' %}
+              <span class="badge">Cash on pickup</span>
+            {% elif o.payment_status == 'refunded' %}
+              <span class="badge">Refunded</span>
+            {% else %}
+              <span class="badge low">Unpaid</span>
+            {% endif %}
+            <div class="muted" style="font-size:0.74rem; margin-top:2px;">
+              {{ 'Razorpay' if o.payment_method == 'razorpay' else 'Cash' }}
+            </div>
+            {% if o.status == 'voided' and o.payment_status == 'paid' %}
+              <div class="loss" style="font-size:0.74rem;">Refund manually</div>
+            {% endif %}
+          </td>
+          <td data-label="Status">
+            <span class="badge badge-st-{{ o.order_status }}">{{ order_status_labels.get(o.order_status, o.order_status) }}</span>
+          </td>
+          <td data-label="Total" class="num">
+            {% if o.status == 'voided' %}
+              <s class="muted">{{ o.total|inr }}</s>
+            {% else %}
+              <strong>{{ o.total|inr }}</strong>
+            {% endif %}
+          </td>
+          <td data-label="Actions" class="stack-mobile">
+            <div class="actions" style="gap:4px;">
+              <a href="{{ url_for('view_bill', bill_id=o.id) }}" class="btn btn-secondary btn-sm">View</a>
+              {% if o.whatsapp_url %}
+                <a href="{{ o.whatsapp_url }}" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-sm">WhatsApp</a>
+              {% endif %}
+              {% for nxt in o.allowed_next %}
+                {% if nxt == 'cancelled' %}
+                <form method="post" action="{{ url_for('update_online_order_status', bill_id=o.id) }}" class="inline-form" data-confirm="Cancel Order #{{ o.id }}? Stock will be restored.">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                  <input type="hidden" name="new_status" value="cancelled">
+                  <input type="hidden" name="next" value="{{ request.full_path.rstrip('?') }}">
+                  <button type="submit" class="btn-danger btn-sm">Cancel</button>
+                </form>
+                {% else %}
+                <form method="post" action="{{ url_for('update_online_order_status', bill_id=o.id) }}" class="inline-form">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                  <input type="hidden" name="new_status" value="{{ nxt }}">
+                  <input type="hidden" name="next" value="{{ request.full_path.rstrip('?') }}">
+                  <button type="submit" class="btn-sm">{{ order_status_labels[nxt] }}</button>
+                </form>
+                {% endif %}
+              {% endfor %}
+              {% if o.status == 'active' and o.payment_method == 'cash_on_pickup' and o.payment_status != 'paid' %}
+                <form method="post" action="{{ url_for('mark_cash_order_paid', bill_id=o.id) }}" class="inline-form" data-confirm="Mark Order #{{ o.id }} as paid (cash received)?">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                  <input type="hidden" name="next" value="{{ request.full_path.rstrip('?') }}">
+                  <button type="submit" class="btn-secondary btn-sm">Mark Paid</button>
+                </form>
+              {% endif %}
+            </div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="empty">No online orders yet matching these filters. Customer online ordering opens in Stage 3!</div>
+  {% endif %}
+</div>
+{% endblock %}

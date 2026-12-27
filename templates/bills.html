@@ -1,20 +1,44 @@
 {% extends "base.html" %}
-{% block title %}Recent Bills — {{ bakery_name }}{% endblock %}
+{% block title %}Orders — {{ bakery_name }}{% endblock %}
 {% block body %}
 <div class="page-head">
-  <h1>Recent Bills</h1>
+  <h1>Orders</h1>
   <a href="{{ url_for('billing') }}" class="btn btn-sm">+ New bill</a>
 </div>
 
-<form method="get" class="card inline-form" style="flex-wrap: wrap; gap: 10px;">
-  <label class="field" style="flex: 1; min-width: 180px;">
-    Filter by date
-    <input type="date" name="day" value="{{ day }}">
+<form method="get" class="card form-grid">
+  <label class="field">
+    Customer
+    <select name="customer">
+      <option value="all" {{ 'selected' if customer_filter == 'all' }}>All customers</option>
+      <option value="walkin" {{ 'selected' if customer_filter == 'walkin' }}>Walk-in customer</option>
+      {% for c in customers %}
+        <option value="{{ c.id }}" {{ 'selected' if customer_filter == c.id|string }}>{{ c.name }}{% if c.phone %} ({{ c.phone }}){% endif %}</option>
+      {% endfor %}
+    </select>
   </label>
-  <button type="submit" class="btn-secondary">Filter</button>
-  {% if day %}
-    <a href="{{ url_for('bills') }}" class="btn btn-secondary">Clear</a>
-  {% endif %}
+  <label class="field">
+    From date
+    <input type="date" name="from" value="{{ from_day }}">
+  </label>
+  <label class="field">
+    To date
+    <input type="date" name="to" value="{{ to_day }}">
+  </label>
+  <label class="field">
+    Order type
+    <select name="type">
+      <option value="all" {{ 'selected' if order_type == 'all' }}>All types</option>
+      <option value="bulk" {{ 'selected' if order_type == 'bulk' }}>Bulk ({{ bulk_min_items }}+ items)</option>
+      <option value="regular" {{ 'selected' if order_type == 'regular' }}>Regular (&lt; {{ bulk_min_items }} items)</option>
+    </select>
+  </label>
+  <div class="actions">
+    <button type="submit" class="btn-secondary btn-touch">Filter</button>
+    {% if customer_filter != 'all' or from_day or to_day or order_type != 'all' %}
+      <a href="{{ url_for('bills') }}" class="btn btn-secondary btn-touch">Clear</a>
+    {% endif %}
+  </div>
 </form>
 
 <div class="card">
@@ -25,20 +49,33 @@
         <tr>
           <th>Bill #</th>
           <th>Date</th>
-          <th>Status</th>
+          <th>Customer</th>
+          <th>Type</th>
           <th class="num">Items</th>
-          <th class="num">Subtotal</th>
-          <th class="num">Discount</th>
-          <th class="num">Tax</th>
+          <th>Status</th>
           <th class="num">Total</th>
           <th>Action</th>
         </tr>
       </thead>
       <tbody>
         {% for b in bills %}
+        {% set is_bulk = b.item_count >= bulk_min_items %}
         <tr class="{{ 'row-voided' if b.status == 'voided' }}">
           <td data-label="Bill #"><strong>#{{ b.id }}</strong></td>
           <td data-label="Date">{{ b.day }}</td>
+          <td data-label="Customer">
+            {% if b.customer_id %}
+              <a href="{{ url_for('customer_detail', cid=b.customer_id) }}"><strong>{{ b.customer_name or 'Customer' }}</strong></a>
+            {% else %}
+              {{ b.customer_name or 'Walk-in customer' }}
+            {% endif %}
+          </td>
+          <td data-label="Type">
+            <span class="badge {{ 'badge-bulk' if is_bulk else 'badge-regular' }}">
+              {{ 'Bulk' if is_bulk else 'Regular' }}
+            </span>
+          </td>
+          <td data-label="Items" class="num">{{ b.item_count }}</td>
           <td data-label="Status">
             {% if b.status == 'voided' %}
               <span class="badge low">VOIDED</span>
@@ -46,10 +83,6 @@
               <span class="badge ok">Active</span>
             {% endif %}
           </td>
-          <td data-label="Items" class="num">{{ b.item_count }}</td>
-          <td data-label="Subtotal" class="num">{{ b.subtotal|inr }}</td>
-          <td data-label="Discount" class="num">{{ b.discount_amount|inr }}</td>
-          <td data-label="Tax" class="num">{{ b.tax_amount|inr }}</td>
           <td data-label="Total" class="num">
             {% if b.status == 'voided' %}
               <s class="muted">{{ b.total|inr }}</s>
@@ -58,7 +91,7 @@
             {% endif %}
           </td>
           <td data-label="Action">
-            <a href="{{ url_for('view_bill', bill_id=b.id) }}" class="btn btn-secondary btn-sm">View / Print</a>
+            <a href="{{ url_for('view_bill', bill_id=b.id) }}" class="btn btn-secondary btn-sm btn-touch">View / Print</a>
           </td>
         </tr>
         {% endfor %}
@@ -67,19 +100,19 @@
   </div>
   {% if total_pages > 1 %}
   <div class="actions" style="justify-content: space-between; margin-top: 14px;">
-    <span class="muted">Page {{ page }} of {{ total_pages }} ({{ total_count }} bills)</span>
+    <span class="muted">Page {{ page }} of {{ total_pages }} ({{ total_count }} orders)</span>
     <div class="actions">
       {% if page > 1 %}
-        <a href="{{ url_for('bills', page=page-1, day=day or None) }}" class="btn btn-secondary btn-sm">&larr; Newer</a>
+        <a href="{{ url_for('bills', page=page-1, customer=customer_filter, **{'from': from_day or None, 'to': to_day or None, 'type': order_type}) }}" class="btn btn-secondary btn-sm">&larr; Newer</a>
       {% endif %}
       {% if page < total_pages %}
-        <a href="{{ url_for('bills', page=page+1, day=day or None) }}" class="btn btn-secondary btn-sm">Older &rarr;</a>
+        <a href="{{ url_for('bills', page=page+1, customer=customer_filter, **{'from': from_day or None, 'to': to_day or None, 'type': order_type}) }}" class="btn btn-secondary btn-sm">Older &rarr;</a>
       {% endif %}
     </div>
   </div>
   {% endif %}
   {% else %}
-  <div class="empty">No bills found{% if day %} for {{ day }}{% endif %}.</div>
+  <div class="empty">No orders found matching these filters.</div>
   {% endif %}
 </div>
 {% endblock %}

@@ -57,6 +57,19 @@ def seed_database(db_path: str) -> dict:
         con.execute("ALTER TABLE bills ADD COLUMN voided_at TEXT")
     if "void_reason" not in bill_cols:
         con.execute("ALTER TABLE bills ADD COLUMN void_reason TEXT")
+    if "customer_id" not in bill_cols:
+        con.execute(
+            "ALTER TABLE bills ADD COLUMN customer_id INTEGER "
+            "REFERENCES customers(id) ON DELETE SET NULL"
+        )
+    if "customer_name" not in bill_cols:
+        con.execute("ALTER TABLE bills ADD COLUMN customer_name TEXT")
+    con.execute(
+        "CREATE INDEX IF NOT EXISTS idx_bills_customer_id ON bills(customer_id)"
+    )
+    con.execute(
+        "INSERT OR IGNORE INTO settings(id, updated_at) VALUES(1, '2026-12-01T00:00:00')"
+    )
 
     existing_products = con.execute("SELECT COUNT(*) FROM products").fetchone()[0]
     existing_bills = con.execute("SELECT COUNT(*) FROM bills").fetchone()[0]
@@ -205,18 +218,258 @@ def seed_database(db_path: str) -> dict:
     }
 
 
+def seed_demo_customers(db_path: str) -> dict:
+    """Seed made-up customers and Bulk/Regular orders for testing & screenshots."""
+    con = sqlite3.connect(db_path, isolation_level=None, timeout=5.0)
+    con.row_factory = sqlite3.Row
+    con.execute("PRAGMA foreign_keys = ON")
+    con.execute("PRAGMA busy_timeout = 5000")
+    con.execute("PRAGMA journal_mode = WAL")
+    con.executescript(SCHEMA)
+    con.execute(
+        "INSERT OR IGNORE INTO settings(id, updated_at) VALUES(1, '2026-12-01T00:00:00')"
+    )
+
+    if con.execute("SELECT COUNT(*) FROM customers").fetchone()[0] > 0:
+        con.close()
+        return {"skipped": True, "customers": 0, "bills": 0, "waste": 0}
+
+    products = {
+        r["name"]: dict(r)
+        for r in con.execute("SELECT id, name, cost, price, stock FROM products").fetchall()
+    }
+    if not products:
+        con.close()
+        raise RuntimeError("Seed products first before calling seed_demo_customers().")
+
+    today = date.today()
+    demo_customers = [
+        ("Ananya Demo", "9000000001"),
+        ("Karthik Demo", "9000000002"),
+        ("Meera Demo", "9000000003"),
+        ("Rohan Demo", "9000000004"),
+        ("Divya Demo", "9000000005"),
+    ]
+
+    # (customer_name, days_ago, lines, d_type, d_val, t_pct, key_suffix)
+    demo_orders = [
+        # Ananya Demo: 10 active orders (including 1 Bulk = 28 items) -> Star (Gold) by orders
+        ("Ananya Demo", 2, [("Veg Puff", 20), ("Masala Bun", 8)], "percent", "10", "5", "a1"),
+        ("Ananya Demo", 5, [("Chocolate Pastry", 2)], "percent", "0", "5", "a2"),
+        ("Ananya Demo", 9, [("Milk Bread", 2)], "percent", "0", "5", "a3"),
+        ("Ananya Demo", 14, [("Paneer Roll", 3)], "percent", "0", "5", "a4"),
+        ("Ananya Demo", 19, [("Honey Cake Slice", 3)], "percent", "0", "5", "a5"),
+        ("Ananya Demo", 24, [("Veg Puff", 4)], "percent", "0", "5", "a6"),
+        ("Ananya Demo", 32, [("Butter Croissant", 2)], "percent", "0", "5", "a7"),
+        ("Ananya Demo", 40, [("Masala Bun", 5)], "percent", "0", "5", "a8"),
+        ("Ananya Demo", 48, [("Milk Bread", 1), ("Veg Puff", 2)], "percent", "0", "5", "a9"),
+        ("Ananya Demo", 55, [("Coconut Biscuit Pack", 2)], "percent", "0", "5", "a10"),
+        # Karthik Demo: 2 big orders totaling > ₹5,000 (incl. Bulk = 30 items) -> Star (Gold) by spend
+        ("Karthik Demo", 3, [("Pineapple Cake (500g)", 10), ("Almond Cookies (250g)", 5)], "percent", "5", "5", "k1"),
+        ("Karthik Demo", 18, [("Pineapple Cake (500g)", 5), ("Veg Puff", 25)], "flat", "100", "5", "k2"),
+        # Meera Demo: 5 regular orders under ₹5,000 -> Regular (Silver)
+        ("Meera Demo", 1, [("Milk Bread", 2), ("Honey Cake Slice", 2)], "percent", "0", "5", "m1"),
+        ("Meera Demo", 7, [("Paneer Roll", 4)], "percent", "0", "5", "m2"),
+        ("Meera Demo", 15, [("Chocolate Pastry", 3)], "percent", "0", "5", "m3"),
+        ("Meera Demo", 27, [("Butter Croissant", 3)], "percent", "0", "5", "m4"),
+        ("Meera Demo", 36, [("Coconut Biscuit Pack", 3)], "percent", "0", "5", "m5"),
+        # Rohan Demo: 2 orders -> Normal (Bronze)
+        ("Rohan Demo", 4, [("Veg Puff", 5)], "percent", "0", "5", "r1"),
+        ("Rohan Demo", 12, [("Masala Bun", 4)], "percent", "0", "5", "r2"),
+        # Divya Demo: 1 order older than 90 days -> Normal (Bronze) in last 90 days
+        ("Divya Demo", 95, [("Pineapple Cake (500g)", 2)], "percent", "0", "5", "d1"),
+    ]
+
+    # Add 1 pure-waste loss day so graphs show loss markers & hatched bars clearly
+    loss_day = (today - timedelta(days=6)).isoformat()
+
+    con.execute("BEGIN IMMEDIATE")
+    try:
+        cmap = {}
+        for name, phone in demo_customers:
+            cur = con.execute(
+                "INSERT INTO customers(name, phone, created_at) VALUES(?,?,?)",
+                (name, phone, f"{today.isoformat()}T08:00:00"),
+            )
+            cmap[name] = cur.lastrowid
+
+        for cname, days_ago, lines, d_type, d_val, t_pct, suffix in demo_orders:
+            bday = (today - timedelta(days=days_ago)).isoformat()
+            picked = [(products[n], q) for n, q in lines]
+            summary = calculate_bill(picked, d_type, Decimal(d_val), Decimal(t_pct))
+            bill_cur = con.execute(
+                """INSERT INTO bills(
+                    day, customer_id, customer_name, subtotal, discount_type,
+                    discount_value, discount_amount, taxable_amount, tax_percent,
+                    tax_amount, total, idempotency_key, status, created_at
+                ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?, 'active', ?)""",
+                (
+                    bday,
+                    cmap[cname],
+                    cname,
+                    float(summary["subtotal"]),
+                    summary["discount_type"],
+                    float(summary["discount_value"]),
+                    float(summary["discount_amount"]),
+                    float(summary["taxable_amount"]),
+                    float(summary["tax_percent"]),
+                    float(summary["tax_amount"]),
+                    float(summary["total"]),
+                    f"demo-cust-{suffix}",
+                    f"{bday}T14:00:00",
+                ),
+            )
+            bid = bill_cur.lastrowid
+            for item in summary["items"]:
+                con.execute(
+                    """INSERT INTO bill_items(
+                        bill_id, product_id, product_name, qty, unit_cost, unit_price,
+                        line_subtotal, line_discount, line_sales, line_tax, line_cost
+                    ) VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+                    (
+                        bid,
+                        item["product_id"],
+                        item["product_name"],
+                        item["qty"],
+                        float(item["unit_cost"]),
+                        float(item["unit_price"]),
+                        float(item["line_subtotal"]),
+                        float(item["line_discount"]),
+                        float(item["line_sales"]),
+                        float(item["line_tax"]),
+                        float(item["line_cost"]),
+                    ),
+                )
+
+        # Pure waste day (causes visible Loss on daily line chart)
+        cake = products["Pineapple Cake (500g)"]
+        con.execute(
+            """INSERT INTO waste(day, product_id, product_name, qty, unit_cost, cost, created_at)
+               VALUES(?,?,?,?,?,?,?)""",
+            (
+                loss_day,
+                cake["id"],
+                cake["name"],
+                1,
+                float(to_money(cake["cost"])),
+                float(to_money(cake["cost"])),
+                f"{loss_day}T19:00:00",
+            ),
+        )
+        con.execute("COMMIT")
+    except BaseException:
+        con.execute("ROLLBACK")
+        raise
+    finally:
+        con.close()
+
+    return {"skipped": False, "customers": len(demo_customers), "bills": len(demo_orders), "waste": 1}
+
+
+def seed_demo_festival_specials(db_path: str) -> dict:
+    """Seed special items & sample offers for the 3 starter festivals:
+    Sankranti / Pongal (Eggless), Eid al-Fitr (Eggless), and Christmas (Contains Egg).
+    """
+    con = sqlite3.connect(db_path, isolation_level=None, timeout=5.0)
+    con.row_factory = sqlite3.Row
+    con.execute("PRAGMA foreign_keys = ON")
+    con.execute("PRAGMA busy_timeout = 5000")
+    con.execute("PRAGMA journal_mode = WAL")
+    con.executescript(SCHEMA)
+
+    today = date.today()
+    s_win = (today - timedelta(days=2)).isoformat()
+    e_win = (today + timedelta(days=10)).isoformat()
+
+    specials = [
+        ("Sweet Pongal Cup", 18.0, 40.0, 20, "eggless", "sankranti", s_win, e_win),
+        ("Date & Walnut Cake (250g)", 75.0, 160.0, 10, "eggless", "eid_fitr", s_win, e_win),
+        ("Rich Plum Cake (500g)", 140.0, 320.0, 12, "egg", "christmas", s_win, e_win),
+    ]
+
+    added_items = 0
+    added_offers = 0
+    con.execute("BEGIN IMMEDIATE")
+    try:
+        pmap = {}
+        for name, cost, price, stock, diet, fkey, af, at in specials:
+            existing = con.execute("SELECT id FROM products WHERE name=?", (name,)).fetchone()
+            if existing:
+                pmap[name] = existing["id"]
+            else:
+                cur = con.execute(
+                    """INSERT INTO products(
+                           name, cost, price, stock, dietary_type,
+                           festival_key, available_from, available_to
+                       ) VALUES(?,?,?,?,?,?,?,?)""",
+                    (name, cost, price, stock, diet, fkey, af, at),
+                )
+                pmap[name] = cur.lastrowid
+                added_items += 1
+
+        if con.execute("SELECT COUNT(*) FROM offers").fetchone()[0] == 0:
+            demo_offers = [
+                ("Sankranti Sweet Pongal 10% Off", "percent", 10.0, pmap["Sweet Pongal Cup"], None, 1, 1, "sankranti", 0, s_win, e_win),
+                ("Christmas Plum Cake ₹40 Off", "flat", 40.0, pmap["Rich Plum Cake (500g)"], None, 1, 1, "christmas", 0, s_win, e_win),
+                ("Star Eid Celebration Combo (2x Date Cake + 4x Pongal Cup)", "combo", 80.0, pmap["Date & Walnut Cake (250g)"], pmap["Sweet Pongal Cup"], 2, 4, "eid_fitr", 1, s_win, e_win),
+                ("Star Harvest Bulk Offer (15% Off)", "percent", 15.0, None, None, 1, 1, "sankranti", 1, s_win, e_win),
+            ]
+            now_iso = f"{today.isoformat()}T09:00:00"
+            for o in demo_offers:
+                con.execute(
+                    """INSERT INTO offers(
+                           name, offer_type, value, product_id, combo_product_id,
+                           combo_qty_a, combo_qty_b, festival_key, star_only,
+                           start_date, end_date, is_active, created_at
+                       ) VALUES(?,?,?,?,?,?,?,?,?,?,?,1,?)""",
+                    (*o, now_iso),
+                )
+                added_offers += 1
+
+        con.execute("COMMIT")
+    except BaseException:
+        con.execute("ROLLBACK")
+        raise
+    finally:
+        con.close()
+
+    return {"items": added_items, "offers": added_offers}
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Seed sample data into Bakery Billing SQLite DB.")
     parser.add_argument("--db", default=os.environ.get("BAKERY_DB", "bakery.db"), help="SQLite DB path")
+    parser.add_argument(
+        "--with-customers",
+        action="store_true",
+        help="Also seed made-up demo customers and bulk/regular orders.",
+    )
+    parser.add_argument(
+        "--with-festivals",
+        action="store_true",
+        help="Also seed the 3 starter festival specials (Sankranti, Eid al-Fitr, Christmas) and sample offers.",
+    )
     args = parser.parse_args()
     result = seed_database(args.db)
     if result["skipped"]:
-        print(f"Skipped seeding '{args.db}' because products or bills already exist.")
+        print(f"Skipped seeding products/bills in '{args.db}' (already exist).")
     else:
         print(
             f"Seeded '{args.db}': {result['products']} products, "
             f"{result['bills']} bills (including 1 voided), {result['waste']} waste entries."
         )
+    if args.with_customers:
+        cres = seed_demo_customers(args.db)
+        if cres["skipped"]:
+            print(f"Skipped seeding customers in '{args.db}' (already exist).")
+        else:
+            print(
+                f"Seeded made-up customers in '{args.db}': {cres['customers']} customers, "
+                f"{cres['bills']} orders (incl. bulk & >90d), {cres['waste']} pure-waste loss entry."
+            )
+    if args.with_festivals:
+        fres = seed_demo_festival_specials(args.db)
+        print(f"Seeded festival specials in '{args.db}': {fres['items']} items, {fres['offers']} offers.")
 
 
 if __name__ == "__main__":

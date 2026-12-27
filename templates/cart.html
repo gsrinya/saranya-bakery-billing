@@ -1,0 +1,113 @@
+{% extends "base.html" %}
+{% block title %}Your Cart — {{ bakery_name }}{% endblock %}
+{% block body %}
+<div class="page-head">
+  <h1>Your Cart</h1>
+  <div class="actions">
+    <a href="{{ url_for('shop') }}" class="btn btn-secondary btn-sm">&larr; Continue shopping</a>
+    {% if cart_summary.lines %}
+      <form method="post" action="{{ url_for('cart_clear') }}" class="inline-form" data-confirm="Clear all items from your cart?">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button type="submit" class="btn-secondary btn-sm">Clear cart</button>
+      </form>
+    {% endif %}
+  </div>
+</div>
+
+{% if cart_summary.stock_issues %}
+  <div class="flash error" role="alert">
+    {% for msg in cart_summary.stock_issues %}
+      <div>{{ msg }}</div>
+    {% endfor %}
+  </div>
+{% endif %}
+
+{% if cart_summary.lines %}
+<div class="card">
+  <div class="table-wrap">
+    <table class="responsive">
+      <thead>
+        <tr>
+          <th>Item</th>
+          <th class="num">Price</th>
+          <th>Quantity</th>
+          <th class="num">Line Total</th>
+          <th>Remove</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for line in cart_summary.lines %}
+          <tr>
+            <td data-label="Item">
+              <strong>{{ line.name }}</strong>
+              {% if line.dietary_type == 'eggless' %}<span class="diet-chip diet-eggless">Eggless</span>{% elif line.dietary_type == 'egg' %}<span class="diet-chip diet-egg">Contains Egg</span>{% endif %}
+              {% if line.offer_names %}
+                <div class="gain" style="font-size:0.8rem;">Offer: {{ line.offer_names|join(', ') }} (−{{ line.offer_saving | inr }})</div>
+              {% endif %}
+              {% if line.over_stock %}
+                <div class="loss" style="font-size:0.8rem;">Only {{ line.stock }} left in stock!</div>
+              {% endif %}
+            </td>
+            <td data-label="Price" class="num">{{ line.price | inr }}</td>
+            <td data-label="Quantity">
+              <form method="post" action="{{ url_for('cart_update') }}" class="inline-form">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <input type="hidden" name="product_id" value="{{ line.product_id }}">
+                <input type="number" name="qty" min="0" max="{{ line.stock }}" value="{{ line.qty }}" class="mini-qty" aria-label="Quantity for {{ line.name }}">
+                <button type="submit" class="btn-secondary btn-sm">Update</button>
+              </form>
+            </td>
+            <td data-label="Line Total" class="num"><strong>{{ line.line_subtotal | inr }}</strong></td>
+            <td data-label="Remove">
+              <form method="post" action="{{ url_for('cart_remove') }}" class="inline-form">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <input type="hidden" name="product_id" value="{{ line.product_id }}">
+                <button type="submit" class="btn-danger btn-sm">Remove</button>
+              </form>
+            </td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <div class="totals-box">
+    <div class="totals-row">
+      <span>Subtotal</span>
+      <span>{{ cart_summary.subtotal | inr }}</span>
+    </div>
+    {% if cart_summary.offer_saving > 0 %}
+      <div class="totals-row gain">
+        <span>Auto offer savings</span>
+        <span>−{{ cart_summary.offer_saving | inr }}</span>
+      </div>
+    {% endif %}
+    <div class="totals-row">
+      <span>Tax / GST ({{ "%.2f"|format(cart_summary.tax_percent) }}%)</span>
+      <span>{{ cart_summary.tax_amount | inr }}</span>
+    </div>
+    <div class="totals-row grand">
+      <span>Estimated Total</span>
+      <span>{{ cart_summary.total | inr }}</span>
+    </div>
+    <div class="muted" style="font-size:0.8rem;">
+      Final prices, offers, and GST are verified on the server when you place the order.
+    </div>
+  </div>
+
+  <div class="actions" style="justify-content:flex-end; margin-top:16px;">
+    {% if is_customer %}
+      <a href="{{ url_for('checkout') }}" class="btn mobile-full">Proceed to Checkout &rarr;</a>
+    {% else %}
+      <a href="{{ url_for('customer_login', next=url_for('checkout')) }}" class="btn mobile-full">Sign in to Checkout &rarr;</a>
+      <a href="{{ url_for('customer_register', next=url_for('checkout')) }}" class="btn btn-secondary mobile-full">Create Account</a>
+    {% endif %}
+  </div>
+</div>
+{% else %}
+<div class="card empty">
+  <p>Your cart is empty.</p>
+  <a href="{{ url_for('shop') }}" class="btn">Browse Fresh Bakery Items</a>
+</div>
+{% endif %}
+{% endblock %}

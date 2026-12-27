@@ -1,0 +1,104 @@
+{% extends "base.html" %}
+{% block title %}Checkout — {{ bakery_name }}{% endblock %}
+{% block body %}
+<div class="page-head">
+  <h1>Checkout</h1>
+  <a href="{{ url_for('cart_view') }}" class="btn btn-secondary btn-sm">&larr; Back to cart</a>
+</div>
+
+<div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; align-items:start;">
+  <div class="card">
+    <h2 style="margin-top:0;">Order Summary</h2>
+    {% for line in cart_summary.lines %}
+      <div style="display:flex; justify-content:space-between; padding:6px 0; border-bottom:1px dashed #e4e9ee;">
+        <div>
+          <strong>{{ line.name }}</strong> × {{ line.qty }}
+          {% if line.offer_names %}
+            <div class="gain" style="font-size:0.78rem;">{{ line.offer_names|join(', ') }} (−{{ line.offer_saving | inr }})</div>
+          {% endif %}
+        </div>
+        <div class="num">{{ line.line_subtotal | inr }}</div>
+      </div>
+    {% endfor %}
+    <div class="totals-box" style="max-width:100%;">
+      <div class="totals-row"><span>Subtotal</span><span>{{ cart_summary.subtotal | inr }}</span></div>
+      {% if cart_summary.offer_saving > 0 %}
+        <div class="totals-row gain"><span>Offer savings</span><span>−{{ cart_summary.offer_saving | inr }}</span></div>
+      {% endif %}
+      <div class="totals-row"><span>Tax / GST ({{ "%.2f"|format(cart_summary.tax_percent) }}%)</span><span>{{ cart_summary.tax_amount | inr }}</span></div>
+      <div class="totals-row grand"><span>Total Payable</span><span>{{ cart_summary.total | inr }}</span></div>
+    </div>
+    <p class="muted" style="font-size:0.82rem; margin-bottom:0;">
+      Loyalty status: <span class="badge {{ customer.badge_class }}">{{ customer.badge_label }}</span>.
+      All prices and stock are verified on the server when placing your order.
+    </p>
+  </div>
+
+  <div class="card">
+    <h2 style="margin-top:0;">Pickup / Delivery &amp; Payment</h2>
+    <form method="post" class="form-stack" id="checkout-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="idempotency_key" value="{{ idempotency_key }}">
+
+      <label class="field">
+        Fulfillment Option
+        <select name="fulfillment_type" id="fulfillment_type">
+          <option value="pickup" {{ 'selected' if form.fulfillment_type == 'pickup' }}>Pickup at {{ bakery_name }}</option>
+          <option value="delivery" {{ 'selected' if form.fulfillment_type == 'delivery' }}>Home Delivery</option>
+        </select>
+      </label>
+
+      <label class="field">
+        Contact Phone <span class="muted" style="font-weight:400;">(required for delivery)</span>
+        <input type="tel" name="delivery_phone" value="{{ form.delivery_phone }}" placeholder="10-digit mobile number">
+      </label>
+
+      <label class="field" id="address-wrap">
+        Delivery Address <span class="muted" style="font-weight:400;">(required for delivery)</span>
+        <input type="text" name="delivery_address" value="{{ form.delivery_address }}" maxlength="400" placeholder="House / flat, street, landmark, city">
+      </label>
+
+      <label class="field">
+        Order Notes (optional)
+        <input type="text" name="order_notes" value="{{ form.order_notes }}" maxlength="300" placeholder="e.g. Pack separately, birthday message">
+      </label>
+
+      <label class="field">
+        Payment Method
+        <select name="payment_method" id="payment_method">
+          <option value="cash_on_pickup" {{ 'selected' if form.payment_method == 'cash_on_pickup' }}>Cash on Pickup (pickup orders only)</option>
+          <option value="razorpay" {{ 'selected' if form.payment_method == 'razorpay' }}>Razorpay (Test Mode)</option>
+        </select>
+      </label>
+
+      <div class="flash info" style="font-size:0.84rem; margin-bottom:0;">
+        Card and UPI PIN details are never stored on this server. Choosing Razorpay creates an <strong>unpaid</strong> order first and opens Razorpay Test Mode after you place the order; it is marked paid only after server signature verification.
+      </div>
+
+      <button type="submit" class="mobile-full" {% if cart_summary.has_stock_issue %}disabled{% endif %}>
+        Place Order ({{ cart_summary.total | inr }})
+      </button>
+    </form>
+  </div>
+</div>
+
+<script nonce="{{ csp_nonce }}">
+(() => {
+  const ful = document.getElementById("fulfillment_type");
+  const pay = document.getElementById("payment_method");
+  const addrWrap = document.getElementById("address-wrap");
+  if (!ful || !pay || !addrWrap) return;
+  const sync = () => {
+    const isDeliv = ful.value === "delivery";
+    addrWrap.style.display = isDeliv ? "flex" : "none";
+    const cashOpt = pay.querySelector('option[value="cash_on_pickup"]');
+    if (cashOpt) {
+      cashOpt.disabled = isDeliv;
+      if (isDeliv && pay.value === "cash_on_pickup") pay.value = "razorpay";
+    }
+  };
+  ful.addEventListener("change", sync);
+  sync();
+})();
+</script>
+{% endblock %}

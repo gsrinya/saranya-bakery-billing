@@ -1,0 +1,27 @@
+{# Reusable Version C "S" dough-swirl + wheat-ear + red kumkum thilak wordmark.
+   Replaces the first letter of "Saranya" so the "S" is never repeated visually,
+   while keeping an sr-only "S" so screen readers and text checks read "Saranya".
+   Requires the shared SVG <defs> included at the top of <body> in base.html. #}
+{% macro saranya_wordmark(variant='dark', show_bakery=false, size_class='') -%}
+  {%- set dough_grad = 'url(#saranyaDoughCDark)' if variant == 'dark' else 'url(#saranyaDoughCLight)' -%}
+  {%- set thilak_grad = 'url(#saranyaThilakBright)' if variant == 'dark' else 'url(#saranyaThilakLight)' -%}
+  {%- set thilak_rim = '#fff3da' if variant == 'dark' else '#faf4ea' -%}
+  {%- set grain_a = '#fce188' if variant == 'dark' else '#eab234' -%}
+  {%- set grain_b = '#e8b236' if variant == 'dark' else '#d69620' -%}
+  {%- set grain_c = '#fff0be' if variant == 'dark' else '#f3c954' -%}
+  <span class="saranya-wordmark {{ size_class }}" data-brand-logo="version-c">
+    <span class="sr-only">S</span>
+    <svg class="s-glyph" viewBox="0 0 64 72" fill="none" aria-hidden="true" focusable="false">
+      <path d="M47 19C47 12.5 39.5 9.5 31 11C21.5 12.6 17 20 19.5 27.5C21.8 34.2 31 35.5 38 38.5C45 41.5 48 48.5 44.5 55.2C41 62 31 63.8 22 60.8C17 59.2 13.5 55.5 12.5 51"
+            stroke="{{ dough_grad }}" stroke-width="8.8" stroke-linecap="round"/>
+      <path d="M32 15C34.8 23.2 36.2 32.5 36.2 42.2C36.2 49.5 34.1 53.6 32 54.6C29.9 53.6 27.8 49.5 27.8 42.2C27.8 32.5 29.2 23.2 32 15Z"
+            fill="{{ thilak_grad }}" stroke="{{ thilak_rim }}" stroke-width="1.6" stroke-linejoin="round"/>
+      <g transform="translate(46, 15) rotate(28)">
+        <ellipse cx="0" cy="-6" rx="2.8" ry="5.2" fill="{{ grain_a }}"/>
+        <ellipse cx="-4.2" cy="-1.2" rx="2.3" ry="4.4" transform="rotate(-38 -4.2 -1.2)" fill="{{ grain_b }}"/>
+        <ellipse cx="4.2" cy="-1.2" rx="2.3" ry="4.4" transform="rotate(38 4.2 -1.2)" fill="{{ grain_c }}"/>
+      </g>
+      <circle cx="12.5" cy="51" r="2.2" fill="{{ grain_c }}"/>
+    </svg><span>aranya</span>{% if show_bakery %}<span class="sr-only"> Bakery</span>{% endif %}
+  </span>
+{%- endmacro %}

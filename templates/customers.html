@@ -1,0 +1,123 @@
+{% extends "base.html" %}
+{% block title %}Customers — {{ bakery_name }}{% endblock %}
+{% block body %}
+<div class="page-head">
+  <h1>Customers</h1>
+  <a href="{{ url_for('settings_page') }}" class="btn btn-secondary btn-sm">Category limits</a>
+</div>
+
+<p class="muted" style="margin-top:-6px;">
+  Loyalty categories update automatically from active orders in the last <strong>{{ settings.category_window_days }} days</strong>:
+  <span class="badge badge-gold">Gold · Star</span> ({{ settings.star_min_orders }}+ orders or {{ settings.star_min_spend|inr }}+ spent),
+  <span class="badge badge-silver">Silver · Regular</span> ({{ settings.regular_min_orders }}–{{ settings.star_min_orders - 1 }} orders &amp; under {{ settings.star_min_spend|inr }}),
+  <span class="badge badge-bronze">Bronze · Normal</span> (everyone else).
+</p>
+
+<div class="kpi-grid">
+  <div class="kpi">
+    <div class="kpi-label">Gold · Star</div>
+    <div class="kpi-val">{{ counts.Star }}</div>
+  </div>
+  <div class="kpi">
+    <div class="kpi-label">Silver · Regular</div>
+    <div class="kpi-val">{{ counts.Regular }}</div>
+  </div>
+  <div class="kpi">
+    <div class="kpi-label">Bronze · Normal</div>
+    <div class="kpi-val">{{ counts.Normal }}</div>
+  </div>
+</div>
+
+<div class="card">
+  <h2 style="margin-top:0;">Add customer</h2>
+  <form method="post" class="form-grid">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label class="field">
+      Customer name
+      <input type="text" name="name" placeholder="e.g. Ananya Rao" required>
+    </label>
+    <label class="field">
+      Phone number (optional)
+      <input type="text" name="phone" inputmode="tel" placeholder="e.g. 9876543210">
+    </label>
+    <button type="submit" class="mobile-full">Add customer</button>
+  </form>
+</div>
+
+<form method="get" class="card form-grid">
+  <label class="field">
+    Search name or phone
+    <input type="text" name="q" value="{{ q }}" placeholder="Search customers...">
+  </label>
+  <label class="field">
+    Category
+    <select name="category">
+      <option value="all" {{ 'selected' if cat_filter == 'all' }}>All categories</option>
+      <option value="Star" {{ 'selected' if cat_filter == 'Star' }}>Gold · Star</option>
+      <option value="Regular" {{ 'selected' if cat_filter == 'Regular' }}>Silver · Regular</option>
+      <option value="Normal" {{ 'selected' if cat_filter == 'Normal' }}>Bronze · Normal</option>
+    </select>
+  </label>
+  <div class="actions">
+    <button type="submit" class="btn-secondary btn-touch">Filter</button>
+    {% if q or cat_filter != 'all' %}
+      <a href="{{ url_for('customers') }}" class="btn btn-secondary btn-touch">Clear</a>
+    {% endif %}
+  </div>
+</form>
+
+<div class="card">
+  {% if customers %}
+  <div class="table-wrap">
+    <table class="responsive">
+      <thead>
+        <tr>
+          <th>Customer</th>
+          <th>Phone</th>
+          <th>Loyalty Badge</th>
+          <th class="num">{{ settings.category_window_days }}d Orders</th>
+          <th class="num">{{ settings.category_window_days }}d Spent</th>
+          <th>Next level</th>
+          <th>Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for c in customers %}
+        <tr>
+          <td data-label="Customer" class="full-row">
+            <a href="{{ url_for('customer_detail', cid=c.id) }}"><strong>{{ c.name }}</strong></a>
+          </td>
+          <td data-label="Phone">{{ c.phone or '—' }}</td>
+          <td data-label="Badge">
+            <span class="badge {{ c.badge_class }}">{{ c.badge_label }}</span>
+          </td>
+          <td data-label="{{ settings.category_window_days }}d Orders" class="num">{{ c.window_orders }}</td>
+          <td data-label="{{ settings.category_window_days }}d Spent" class="num">{{ c.window_spent|inr }}</td>
+          <td data-label="Next level">
+            <div class="progress-wrap">
+              <div class="progress-track" aria-hidden="true">
+                <div class="progress-fill" style="width: {{ c.orders_pct }}%;"></div>
+              </div>
+              <span class="progress-note">{{ c.progress_text }}</span>
+            </div>
+          </td>
+          <td data-label="Actions">
+            <div class="actions">
+              <a href="{{ url_for('customer_detail', cid=c.id) }}" class="btn btn-secondary btn-sm btn-touch">Orders</a>
+              <a href="{{ url_for('edit_customer', cid=c.id) }}" class="btn btn-secondary btn-sm btn-touch">Edit</a>
+              <form method="post" action="{{ url_for('delete_customer', cid=c.id) }}" style="margin:0;" data-confirm="Delete customer {{ c.name }}? Their past bills will stay intact.">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <button type="submit" class="btn-danger btn-sm btn-touch">Delete</button>
+              </form>
+            </div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="empty">No customers found{% if q or cat_filter != 'all' %} matching your filters{% endif %}.</div>
+  {% endif %}
+</div>
+{% endblock %}

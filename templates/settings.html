@@ -1,0 +1,132 @@
+{% extends "base.html" %}
+{% block title %}Settings — {{ bakery_name }}{% endblock %}
+{% block body %}
+<div class="page-head">
+  <h1>Settings</h1>
+  <a href="{{ url_for('customers') }}" class="btn btn-secondary btn-sm">View customers</a>
+</div>
+
+<!-- 1. Festive Theme & Animations -->
+<div class="card" style="max-width: 720px;">
+  <h2 style="margin-top:0;">Festive Themes &amp; Animations</h2>
+  <p class="muted" style="margin-top:-4px;">
+    Automatically switches to South Indian festival designs on the scheduled dates, or preview/turn them off anytime.
+    Uses offline CSS and SVG drawings and respects your device's reduced-motion setting.
+  </p>
+
+  <form method="post" class="form-stack">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="form_kind" value="theme">
+
+    <label class="field">
+      Theme mode
+      <select name="theme_mode">
+        <option value="auto" {{ 'selected' if settings.theme_mode == 'auto' }}>Auto (switch by festival dates)</option>
+        <option value="off" {{ 'selected' if settings.theme_mode == 'off' }}>Off (always use normal design)</option>
+        {% for key, meta in festival_meta.items() %}
+          <option value="{{ key }}" {{ 'selected' if settings.theme_mode == key }}>Preview: {{ meta.name }}</option>
+        {% endfor %}
+      </select>
+    </label>
+
+    <label style="display:flex; align-items:center; gap:10px; font-weight:600; cursor:pointer;">
+      <input type="checkbox" name="animations_enabled" value="1" {% if settings.animations_enabled %}checked{% endif %} style="width:20px; height:20px;">
+      Enable gentle opening &amp; bill-saved animations (no flashing, no sound)
+    </label>
+
+    <div class="actions">
+      <button type="submit">Save theme settings</button>
+    </div>
+  </form>
+</div>
+
+<!-- 2. Editable Festival Dates (2026 & 2027) -->
+<div class="card" style="max-width: 720px;">
+  <h2 style="margin-top:0;">Festival Dates (2026 &amp; 2027)</h2>
+  <p class="muted" style="margin-top:-4px;">
+    Adjust any start or end date to match your local panchangam. Active dates are inclusive.
+  </p>
+  <form method="post">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="form_kind" value="dates">
+    <div class="fest-date-row fest-date-head">
+      <div>Festival</div>
+      <div>Year</div>
+      <div>Start date</div>
+      <div>End date</div>
+    </div>
+    {% for f in festival_dates %}
+    <div class="fest-date-row">
+      <div>
+        <strong>{{ f.name }}</strong>
+        {% if f.may_shift_lunar %}<span class="badge badge-lunar" style="font-size:0.7rem;">Moon</span>{% endif %}
+        {% if f.is_solemn %}<span class="badge badge-solemn" style="font-size:0.7rem;">Solemn</span>{% endif %}
+      </div>
+      <div>{{ f.year }}</div>
+      <div><input type="date" name="start_{{ f.id }}" value="{{ f.start_date }}" aria-label="{{ f.name }} {{ f.year }} start date" required></div>
+      <div><input type="date" name="end_{{ f.id }}" value="{{ f.end_date }}" aria-label="{{ f.name }} {{ f.year }} end date" required></div>
+    </div>
+    {% endfor %}
+    <div class="actions" style="margin-top:14px;">
+      <button type="submit">Save festival dates</button>
+    </div>
+  </form>
+</div>
+
+<!-- 3. Loyalty Categories & Bulk Order Rules -->
+<div class="card" style="max-width: 720px;">
+  <h2 style="margin-top:0;">Loyalty Categories &amp; Bulk Order Rules</h2>
+  <p class="muted" style="margin-top:-4px;">Changes apply immediately across all customers, badges, and order labels.</p>
+
+  <form method="post" class="form-stack">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="form_kind" value="loyalty">
+
+    <label class="field">
+      Category rolling window (days)
+      <input type="number" name="category_window_days" min="1" max="365" step="1" value="{{ settings.category_window_days }}" required>
+    </label>
+
+    <div class="form-grid">
+      <label class="field">
+        Star (Gold) — min orders
+        <input type="number" name="star_min_orders" min="1" step="1" value="{{ settings.star_min_orders }}" required>
+      </label>
+      <label class="field">
+        Star (Gold) — min spent (₹)
+        <input type="number" name="star_min_spend" min="0" step="0.01" value="{{ settings.star_min_spend }}" required>
+      </label>
+    </div>
+
+    <div class="form-grid">
+      <label class="field">
+        Regular (Silver) — min orders
+        <input type="number" name="regular_min_orders" min="1" step="1" value="{{ settings.regular_min_orders }}" required>
+      </label>
+      <label class="field">
+        Bulk order — min items in 1 bill
+        <input type="number" name="bulk_min_items" min="1" step="1" value="{{ settings.bulk_min_items }}" required>
+      </label>
+    </div>
+
+    <label style="display:flex; align-items:center; gap:10px; font-weight:600; cursor:pointer;">
+      <input type="checkbox" name="allow_offer_stacking" value="1" {% if settings.allow_offer_stacking %}checked{% endif %} style="width:20px; height:20px;">
+      Allow multiple offers to stack on the same item (off = 1 best offer per item)
+    </label>
+
+    <div class="actions">
+      <button type="submit">Save loyalty rules</button>
+    </div>
+  </form>
+</div>
+
+<div class="card" style="max-width: 720px;">
+  <h2 style="margin-top:0;">Current Rules Summary</h2>
+  <ul style="margin:0; padding-left:18px;">
+    <li><span class="badge badge-gold">Gold · Star</span> — <strong>{{ settings.star_min_orders }}+</strong> active orders <strong>OR</strong> <strong>{{ settings.star_min_spend|inr }}+</strong> spent in the last {{ settings.category_window_days }} days.</li>
+    <li style="margin-top:6px;"><span class="badge badge-silver">Silver · Regular</span> — <strong>{{ settings.regular_min_orders }}–{{ settings.star_min_orders - 1 }}</strong> active orders <strong>AND</strong> spent under <strong>{{ settings.star_min_spend|inr }}</strong>.</li>
+    <li style="margin-top:6px;"><span class="badge badge-bronze">Bronze · Normal</span> — Everyone else.</li>
+    <li style="margin-top:6px;"><span class="badge badge-bulk">Bulk order</span> — <strong>{{ settings.bulk_min_items }}+</strong> total items in one bill; fewer items is a <span class="badge badge-regular">Regular order</span>.</li>
+  </ul>
+</div>
+{% endblock %}
