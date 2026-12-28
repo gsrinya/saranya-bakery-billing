@@ -136,12 +136,15 @@ def compute_auto_offers(
     customer_is_star: bool,
     day_iso: str,
     allow_stacking: bool = False,
+    customer_birth_day: int | None = None,
+    customer_birth_month: int | None = None,
+    redeemed_offer_ids_this_year: set[int] | None = None,
 ) -> dict:
     """Compute automatically applied offers for a cart.
 
     Returns:
       {
-        "applied": [{id, name, offer_type, saving, star_only, touched_pids}, ...],
+        "applied": [{id, name, offer_type, saving, star_only, is_birthday, touched_pids}, ...],
         "total_saving": Decimal,
         "item_savings": {pid: Decimal},
         "item_offer_names": {pid: [str, ...]},
@@ -162,6 +165,14 @@ def compute_auto_offers(
             "below_cost_warnings": [],
         }
 
+    try:
+        today_month = int(day_iso[5:7])
+        today_day = int(day_iso[8:10])
+    except (ValueError, IndexError):
+        today_month = today_day = 0
+
+    redeemed_set = redeemed_offer_ids_this_year or set()
+
     qty_by_pid = {int(p["id"]): int(q) for p, q in picked}
     price_by_pid = {int(p["id"]): _money(p["price"]) for p, _q in picked}
     cost_by_pid = {int(p["id"]): _money(p["cost"]) for p, _q in picked}
@@ -177,7 +188,18 @@ def compute_auto_offers(
     candidates = []
     for row in offer_rows:
         offer = dict(row)
-        if offer["star_only"] and not customer_is_star:
+        is_bday = bool(offer.get("is_birthday"))
+        # Birthday offers are strictly Star-only, exact birth day & month, and once per year.
+        if is_bday:
+            if not customer_is_star:
+                continue
+            if not customer_birth_day or not customer_birth_month:
+                continue
+            if (int(customer_birth_month), int(customer_birth_day)) != (today_month, today_day):
+                continue
+            if int(offer["id"]) in redeemed_set:
+                continue
+        elif offer["star_only"] and not customer_is_star:
             continue
         saving, touched = compute_offer_saving_for_cart(offer, qty_by_pid, price_by_pid)
         if saving > ZERO and touched:
@@ -226,7 +248,8 @@ def compute_auto_offers(
                 "name": offer["name"],
                 "offer_type": offer["offer_type"],
                 "saving": float(effective_saving),
-                "star_only": bool(offer["star_only"]),
+                "star_only": bool(offer["star_only"] or offer.get("is_birthday")),
+                "is_birthday": bool(offer.get("is_birthday")),
                 "touched_pids": touched,
             }
         )

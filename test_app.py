@@ -662,37 +662,36 @@ def test_category_limits_and_progress_boundaries():
         "star_min_orders": 10,
         "star_min_spend": 5000.0,
         "regular_min_orders": 4,
+        "star_plan_price": 499.0,
+        "star_plan_days": 365,
     }
-    # Normal boundaries (0 and 3 orders, under ₹5,000)
+    # Normal boundaries (0 and 3 orders, no subscription)
     n0 = classify_customer(0, Decimal("0.00"), s)
     assert n0["category"] == "Normal" and n0["badge"] == "Bronze"
     assert n0["orders_to_next"] == 4
     assert "4 more orders" in n0["progress_text"]
+    assert "Star Membership" in n0["progress_text"]
 
     n3 = classify_customer(3, Decimal("4999.99"), s)
     assert n3["category"] == "Normal" and n3["badge"] == "Bronze"
     assert n3["orders_to_next"] == 1
-    assert "₹0.01" in n3["progress_text"]
 
-    # Spend >= ₹5,000 jumps straight to Star even with 1 order
-    st_spend = classify_customer(1, Decimal("5000.00"), s)
-    assert st_spend["category"] == "Star" and st_spend["badge"] == "Gold"
+    # High spend/orders WITHOUT subscription does NOT grant Star anymore!
+    no_sub_high = classify_customer(12, Decimal("15000.00"), s)
+    assert no_sub_high["category"] == "Regular" and no_sub_high["badge"] == "Silver"
+    assert "Star Membership" in no_sub_high["progress_text"]
 
-    # Regular boundaries (4 to 9 orders, under ₹5,000)
+    # Regular boundaries (4+ orders, no active subscription)
     r4 = classify_customer(4, Decimal("1200.00"), s)
     assert r4["category"] == "Regular" and r4["badge"] == "Silver"
-    assert r4["orders_to_next"] == 6
-    assert r4["spend_to_next"] == Decimal("3800.00")
+    assert r4["next_level"] == "Star"
 
-    r9 = classify_customer(9, Decimal("4999.99"), s)
-    assert r9["category"] == "Regular" and r9["badge"] == "Silver"
-    assert r9["orders_to_next"] == 1
-    assert r9["spend_to_next"] == Decimal("0.01")
-
-    # Star by orders (10+ orders)
-    st_orders = classify_customer(10, Decimal("500.00"), s)
-    assert st_orders["category"] == "Star" and st_orders["badge"] == "Gold"
-    assert "Top level reached" in st_orders["progress_text"]
+    # Active Star subscription grants Gold · Star regardless of order count
+    st_sub = classify_customer(
+        0, Decimal("0.00"), s, active_subscription={"end_date": "2027-12-28"}
+    )
+    assert st_sub["category"] == "Star" and st_sub["badge"] == "Gold"
+    assert "Active Star Subscription until 2027-12-28" in st_sub["progress_text"]
 
 
 def test_customer_details_require_login(auth_client):
@@ -750,10 +749,10 @@ def test_90_day_window_void_exclusion_and_dynamic_settings(auth_client):
         )
     con.close()
 
-    # With defaults (Regular >= 4 orders, Star >= 10 or ₹5,000), Priya has 3 orders / ₹1,500 -> Bronze · Normal
+    # With defaults (Regular >= 4 orders, Star = subscription), Priya has 3 orders -> Bronze · Normal
     html = c.get(f"/customers/{cid}").data.decode("utf-8")
     assert "Bronze · Normal" in html
-    assert "1 more order to reach Regular (Silver)" in html
+    assert "1 more order in 90 days to reach Regular (Silver)" in html
 
     # Reject invalid settings where regular_min_orders >= star_min_orders
     bad = post_with_csrf(
@@ -771,7 +770,7 @@ def test_90_day_window_void_exclusion_and_dynamic_settings(auth_client):
     )
     assert b"must be less than Star minimum orders" in bad.data
 
-    # Lower Regular limit to 3 and Star spend to ₹1,500 -> Priya becomes Gold · Star immediately!
+    # Lower Regular limit to 3 -> Priya becomes Silver · Regular (still NOT Star without subscription!)
     post_with_csrf(
         c,
         "/settings",
@@ -781,8 +780,21 @@ def test_90_day_window_void_exclusion_and_dynamic_settings(auth_client):
             "star_min_spend": "1500",
             "regular_min_orders": "3",
             "bulk_min_items": "25",
+            "star_plan_price": "499",
+            "star_plan_days": "365",
         },
         page="/settings",
+        follow_redirects=True,
+    )
+    html_reg = c.get(f"/customers/{cid}").data.decode("utf-8")
+    assert "Silver · Regular" in html_reg
+
+    # Activate Star Membership subscription -> Priya becomes Gold · Star immediately!
+    post_with_csrf(
+        c,
+        f"/customers/{cid}/subscription",
+        {"action": "activate", "days": "365", "price": "499"},
+        page=f"/customers/{cid}",
         follow_redirects=True,
     )
     html_after = c.get(f"/customers/{cid}").data.decode("utf-8")
@@ -1248,16 +1260,14 @@ def test_star_only_offer_enforced_server_side(auth_client):
     pid = con.execute("SELECT id FROM products WHERE name='Date Cake'").fetchone()[0]
     norm_id = con.execute("SELECT id FROM customers WHERE name='Normal Cust'").fetchone()[0]
     star_id = con.execute("SELECT id FROM customers WHERE name='Star Cust'").fetchone()[0]
-    # Give Star Cust ₹6,000 active bill today to qualify as Star
-    with con:
-        con.execute(
-            """INSERT INTO bills(day, customer_id, customer_name, subtotal, discount_type,
-               discount_value, discount_amount, taxable_amount, tax_percent, tax_amount,
-               total, status, created_at)
-               VALUES(?, ?, 'Star Cust', 6000, 'percent', 0, 0, 6000, 0, 0, 6000, 'active', ?)""",
-            (today_iso, star_id, f"{today_iso}T09:00:00"),
-        )
-    con.close()
+    # Activate Star Membership subscription for Star Cust (NOT spend goal)
+    post_with_csrf(
+        c,
+        f"/customers/{star_id}/subscription",
+        {"action": "activate", "days": "365", "price": "499"},
+        page=f"/customers/{star_id}",
+        follow_redirects=True,
+    )
 
     # Create Star-only ₹40 flat offer
     post_with_csrf(
@@ -1287,7 +1297,7 @@ def test_star_only_offer_enforced_server_side(auth_client):
         page="/",
         follow_redirects=True,
     )
-    assert b"only for Star (Gold) customers" in bad.data
+    assert b"only for Star (Gold) subscribers" in bad.data
 
     # Normal customer buying without flag does NOT get the Star offer (pays full ₹160.00)
     r_norm = post_with_csrf(
@@ -2516,3 +2526,879 @@ def test_unified_login_flow_visitor_customer_owner_and_redirects(auth_client):
     stale_resp = stale.get("/my-orders", follow_redirects=True)
     assert b"Your session expired. Please sign in again." in stale_resp.data
     assert b"Sign in as Customer" in stale_resp.data
+
+
+def test_part1_owner_setup_code_and_one_time_invites(tmp_path):
+    import re as _re
+
+    # 1) Non-testing app with NO OWNER_SETUP_CODE locks public /setup!
+    locked_app = create_app()
+    locked_app.config["DB"] = str(tmp_path / "locked.db")
+    locked_app.config["TESTING"] = False
+    locked_app.config["OWNER_SETUP_CODE"] = ""
+    lc = locked_app.test_client()
+    assert b"OWNER_SETUP_CODE" in lc.get("/setup").data
+    assert lc.post(
+        "/setup",
+        data={
+            "csrf_token": get_csrf(lc, "/setup"),
+            "username": "hacker",
+            "password": "password123",
+            "confirm_password": "password123",
+        },
+    ).status_code == 403
+
+    # 2) Fresh DB with OWNER_SETUP_CODE set -> Owner tab shows first-time setup link
+    app = create_app()
+    app.config["TESTING"] = True
+    app.config["DB"] = str(tmp_path / "invites.db")
+    app.config["OWNER_SETUP_CODE"] = "BAKERY-INIT-2026"
+    c = app.test_client()
+
+    login_before = c.get("/login").data.decode("utf-8")
+    assert "First-time owner?" in login_before
+    assert "Sign up with setup code" in login_before
+
+    # Wrong or missing setup code MUST fail (403)
+    bad_code = c.post(
+        "/setup",
+        data={
+            "csrf_token": get_csrf(c, "/setup"),
+            "setup_code": "WRONG-CODE",
+            "username": "firstowner",
+            "password": "password123",
+            "confirm_password": "password123",
+        },
+    )
+    assert bad_code.status_code == 403
+    assert b"Invalid secret setup code" in bad_code.data
+
+    # Correct setup code creates first owner
+    ok_setup = c.post(
+        "/setup",
+        data={
+            "csrf_token": get_csrf(c, "/setup"),
+            "setup_code": "BAKERY-INIT-2026",
+            "username": "firstowner",
+            "email": "first@example.com",
+            "password": "password123",
+            "confirm_password": "password123",
+        },
+        follow_redirects=True,
+    )
+    assert ok_setup.status_code == 200
+    assert b"Owner account created" in ok_setup.data
+
+    # After first owner exists -> public owner sign-up is hidden on /login AND POST /setup is 403!
+    anon = app.test_client()
+    login_after = anon.get("/login").data.decode("utf-8")
+    assert "First-time owner?" not in login_after
+    assert anon.post(
+        "/setup",
+        data={
+            "csrf_token": get_csrf(anon, "/login"),
+            "setup_code": "BAKERY-INIT-2026",
+            "username": "secondtry",
+            "password": "password123",
+            "confirm_password": "password123",
+        },
+    ).status_code == 403
+
+    # Customer blocked from /admin/invites
+    cust = app.test_client()
+    cust.post(
+        "/customer/register",
+        data={
+            "csrf_token": get_csrf(cust, "/customer/register"),
+            "name": "Shopper",
+            "email": "shopper@example.com",
+            "phone": "9000012345",
+            "password": "password123",
+            "confirm_password": "password123",
+        },
+    )
+    assert cust.get("/admin/invites").status_code == 302
+    assert cust.post(
+        "/admin/invites",
+        data={"csrf_token": get_csrf(cust, "/customer/account"), "expires_hours": "24"},
+    ).status_code == 403
+
+    # Owner creates one-time invite -> DB stores ONLY hash; raw token shown only once
+    inv_resp = post_with_csrf(
+        c,
+        "/admin/invites",
+        {"label": "Shift Lead", "email": "lead@example.com", "expires_hours": "24"},
+        page="/admin/invites",
+    )
+    assert inv_resp.status_code == 200
+    inv_html = inv_resp.data.decode("utf-8")
+    m = _re.search(r"/owner/invite/([A-Za-z0-9_\-]+)", inv_html)
+    assert m, "Invite link missing"
+    raw_token = m.group(1)
+
+    # Reloading /admin/invites does NOT expose raw token again
+    assert raw_token not in c.get("/admin/invites").data.decode("utf-8")
+    con = sqlite3.connect(app.config["DB"])
+    stored = con.execute("SELECT token_hash FROM owner_invites").fetchone()[0]
+    con.close()
+    assert stored != raw_token and len(stored) == 64
+
+    # Invited person accepts link -> creates role='owner'
+    co_owner = app.test_client()
+    acc = co_owner.post(
+        f"/owner/invite/{raw_token}",
+        data={
+            "csrf_token": get_csrf(co_owner, f"/owner/invite/{raw_token}"),
+            "username": "manager1",
+            "email": "lead@example.com",
+            "password": "managerpassword",
+            "confirm_password": "managerpassword",
+        },
+        follow_redirects=True,
+    )
+    assert acc.status_code == 200
+    assert b"Owner account created for manager1" in acc.data
+    assert co_owner.get("/reports").status_code == 200
+
+    # Reusing the same invite link fails cleanly
+    reuse = app.test_client().get(f"/owner/invite/{raw_token}", follow_redirects=True)
+    assert b"invalid, expired, revoked, or already used" in reuse.data
+
+    # Create & REVOKE another invite -> cannot be used
+    inv2_html = post_with_csrf(
+        c, "/admin/invites", {"label": "Revoke Me", "expires_hours": "12"}, page="/admin/invites"
+    ).data.decode("utf-8")
+    tok2 = _re.search(r"/owner/invite/([A-Za-z0-9_\-]+)", inv2_html).group(1)
+    con = sqlite3.connect(app.config["DB"])
+    inv2_id = con.execute("SELECT id FROM owner_invites WHERE label='Revoke Me'").fetchone()[0]
+    con.close()
+    post_with_csrf(c, f"/admin/invites/{inv2_id}/revoke", {}, page="/admin/invites")
+    rev_check = app.test_client().get(f"/owner/invite/{tok2}", follow_redirects=True)
+    assert b"invalid, expired, revoked, or already used" in rev_check.data
+
+    # Create & EXPIRE another invite -> cannot be used
+    inv3_html = post_with_csrf(
+        c, "/admin/invites", {"label": "Expire Me", "expires_hours": "1"}, page="/admin/invites"
+    ).data.decode("utf-8")
+    tok3 = _re.search(r"/owner/invite/([A-Za-z0-9_\-]+)", inv3_html).group(1)
+    con = sqlite3.connect(app.config["DB"])
+    with con:
+        con.execute("UPDATE owner_invites SET expires_at='2020-01-01T00:00:00' WHERE label='Expire Me'")
+    con.close()
+    exp_check = app.test_client().get(f"/owner/invite/{tok3}", follow_redirects=True)
+    assert b"invalid, expired, revoked, or already used" in exp_check.data
+
+
+def test_part2_star_subscription_birthday_offers_and_offer_crud(auth_client):
+    from app import parse_birth_day_month
+
+    owner_c, app = auth_client
+    today = date.today()
+    today_iso = today.isoformat()
+    tomorrow = today + timedelta(days=1)
+
+    # 1) Birth day/month validation (leap day allowed, invalid dates rejected, no year stored)
+    assert parse_birth_day_month("", "") == (None, None, True)
+    assert parse_birth_day_month("29", "2") == (29, 2, True)
+    assert parse_birth_day_month("30", "2") == (None, None, False)
+    assert parse_birth_day_month("31", "4") == (None, None, False)
+    assert parse_birth_day_month("15", "") == (None, None, False)
+    assert parse_birth_day_month("", "8") == (None, None, False)
+
+    # Confirm customers table has NO birth_year column
+    con = sqlite3.connect(app.config["DB"])
+    cust_cols = {r[1] for r in con.execute("PRAGMA table_info(customers)").fetchall()}
+    con.close()
+    assert "birth_day" in cust_cols and "birth_month" in cust_cols
+    assert "birth_year" not in cust_cols
+
+    # Add product (cost 40, price 100, stock 20)
+    post_with_csrf(
+        owner_c,
+        "/products",
+        {"name": "Birthday Truffle", "cost": "40", "price": "100", "stock": "20", "dietary_type": "eggless"},
+    )
+    con = sqlite3.connect(app.config["DB"])
+    pid = con.execute("SELECT id FROM products WHERE name='Birthday Truffle'").fetchone()[0]
+    con.close()
+
+    # Reject combo type for birthday offers
+    bad_bday_offer = post_with_csrf(
+        owner_c,
+        "/offers",
+        {
+            "action": "add",
+            "name": "Bad Bday Combo",
+            "offer_type": "combo",
+            "value": "20",
+            "product_id": str(pid),
+            "is_birthday": "1",
+            "start_date": today_iso,
+            "end_date": today_iso,
+        },
+        page="/offers",
+        follow_redirects=True,
+    )
+    assert b"Birthday offers must use Percentage or Flat discount" in bad_bday_offer.data
+
+    # Create valid birthday offer (25% off, is_birthday=1 forces star_only=1)
+    post_with_csrf(
+        owner_c,
+        "/offers",
+        {
+            "action": "add",
+            "name": "Star Birthday 25%",
+            "offer_type": "percent",
+            "value": "25",
+            "product_id": str(pid),
+            "event_label": "Member Birthday",
+            "is_birthday": "1",
+            "start_date": (today - timedelta(days=2)).isoformat(),
+            "end_date": (today + timedelta(days=2)).isoformat(),
+        },
+        page="/offers",
+        follow_redirects=True,
+    )
+    con = sqlite3.connect(app.config["DB"])
+    off_row = con.execute(
+        "SELECT id, is_birthday, star_only, event_label FROM offers WHERE name='Star Birthday 25%'"
+    ).fetchone()
+    con.close()
+    assert off_row is not None
+    oid, is_bday, star_only, ev_lbl = off_row
+    assert is_bday == 1 and star_only == 1 and ev_lbl == "Member Birthday"
+
+    # Public /shop & owner /star-events clearly show Birthday · Star Only and event label
+    shop_html = app.test_client().get("/shop").data.decode("utf-8")
+    assert "Birthday · Star Only" in shop_html
+    assert "Member Birthday" in shop_html
+    ev_html = owner_c.get("/star-events").data.decode("utf-8")
+    assert "Star Birthday 25%" in ev_html and "Birthday · Star Only" in ev_html
+
+    # Register Customer A (exact birthday TODAY, NO subscription yet)
+    cust_a = app.test_client()
+    cust_a.post(
+        "/customer/register",
+        data={
+            "csrf_token": get_csrf(cust_a, "/customer/register"),
+            "name": "Bday Guest",
+            "email": "bday@example.com",
+            "phone": "9555500001",
+            "birth_day": str(today.day),
+            "birth_month": str(today.month),
+            "password": "password123",
+            "confirm_password": "password123",
+        },
+    )
+    con = sqlite3.connect(app.config["DB"])
+    cid_a = con.execute("SELECT id FROM customers WHERE name='Bday Guest'").fetchone()[0]
+    con.close()
+
+    # Non-Star customer on EXACT birthday does NOT get the birthday offer (pays full ₹100.00)
+    r_non_star = post_with_csrf(
+        owner_c, "/", {f"q{pid}": "1", "customer_id": str(cid_a)}, page="/", follow_redirects=True
+    )
+    assert "₹100.00" in r_non_star.data.decode("utf-8")
+    assert "Star Birthday 25%" not in r_non_star.data.decode("utf-8")
+
+    # Activate Star Membership for Customer A
+    post_with_csrf(
+        owner_c,
+        f"/customers/{cid_a}/subscription",
+        {"action": "activate", "days": "30", "price": "499"},
+        page=f"/customers/{cid_a}",
+        follow_redirects=True,
+    )
+
+    # Temporarily move birthday to TOMORROW -> Star customer on WRONG day does NOT get offer
+    cust_a.post(
+        "/customer/birthday",
+        data={
+            "csrf_token": get_csrf(cust_a, "/customer/account"),
+            "birth_day": str(tomorrow.day),
+            "birth_month": str(tomorrow.month),
+        },
+    )
+    r_wrong_day = post_with_csrf(
+        owner_c, "/", {f"q{pid}": "1", "customer_id": str(cid_a)}, page="/", follow_redirects=True
+    )
+    assert "₹100.00" in r_wrong_day.data.decode("utf-8")
+    assert "Star Birthday 25%" not in r_wrong_day.data.decode("utf-8")
+
+    # Move birthday back to TODAY -> Star customer gets 25% off ONCE (online checkout test!)
+    cust_a.post(
+        "/customer/birthday",
+        data={
+            "csrf_token": get_csrf(cust_a, "/customer/account"),
+            "birth_day": str(today.day),
+            "birth_month": str(today.month),
+        },
+    )
+    cust_a.post(
+        "/cart/add",
+        data={"csrf_token": get_csrf(cust_a, "/shop"), "product_id": str(pid), "qty": "1"},
+    )
+    first_bday = cust_a.post(
+        "/checkout",
+        data={
+            "csrf_token": get_csrf(cust_a, "/checkout"),
+            "idempotency_key": "bday-once-1",
+            "fulfillment_type": "pickup",
+            "payment_method": "cash_on_pickup",
+        },
+        follow_redirects=True,
+    )
+    first_html = first_bday.data.decode("utf-8")
+    assert "Star Birthday 25%" in first_html
+    # ₹100 - ₹25 = ₹75 + 5% GST (₹3.75) = ₹78.75
+    assert "₹78.75" in first_html
+
+    # Second bill on the SAME birthday in the SAME year -> BLOCKED (pays full ₹100.00)!
+    second_bday = post_with_csrf(
+        owner_c, "/", {f"q{pid}": "1", "customer_id": str(cid_a)}, page="/", follow_redirects=True
+    )
+    assert "₹100.00" in second_bday.data.decode("utf-8")
+    assert "Star Birthday 25%" not in second_bday.data.decode("utf-8")
+
+    # Cancel the 1st online birthday order -> redemption MUST be restored!
+    con = sqlite3.connect(app.config["DB"])
+    bday_bill_id = con.execute("SELECT id FROM bills WHERE idempotency_key='bday-once-1'").fetchone()[0]
+    con.close()
+    post_with_csrf(
+        owner_c,
+        f"/admin/orders/{bday_bill_id}/status",
+        {"new_status": "cancelled"},
+        page="/admin/orders",
+    )
+    con = sqlite3.connect(app.config["DB"])
+    assert con.execute("SELECT COUNT(*) FROM offer_redemptions WHERE customer_id=?", (cid_a,)).fetchone()[0] == 0
+    con.close()
+
+    # Now Star customer CAN redeem birthday offer again (in-store billing pays ₹75.00)!
+    reused = post_with_csrf(
+        owner_c, "/", {f"q{pid}": "1", "customer_id": str(cid_a)}, page="/", follow_redirects=True
+    )
+    reused_html = reused.data.decode("utf-8")
+    assert "Star Birthday 25%" in reused_html
+    assert "₹75.00" in reused_html
+
+    # Cancel subscription -> customer loses Gold · Star immediately
+    post_with_csrf(
+        owner_c,
+        f"/customers/{cid_a}/subscription",
+        {"action": "cancel"},
+        page=f"/customers/{cid_a}",
+    )
+    assert "Gold · Star" not in owner_c.get(f"/customers/{cid_a}").data.decode("utf-8")
+
+    # Edit offer (rename & change % to 50%) -> old bill keeps 'Star Birthday 25%' and ₹75.00!
+    post_with_csrf(
+        owner_c,
+        f"/offers/{oid}/edit",
+        {
+            "name": "Renamed Birthday 50%",
+            "offer_type": "percent",
+            "value": "50",
+            "product_id": str(pid),
+            "event_label": "Updated Label",
+            "is_birthday": "1",
+            "is_active": "1",
+            "start_date": today_iso,
+            "end_date": today_iso,
+        },
+        page=f"/offers/{oid}/edit",
+        follow_redirects=True,
+    )
+    con = sqlite3.connect(app.config["DB"])
+    latest_bill_id = con.execute("SELECT MAX(id) FROM bills").fetchone()[0]
+    edited_name = con.execute("SELECT name FROM offers WHERE id=?", (oid,)).fetchone()[0]
+    con.close()
+    assert edited_name == "Renamed Birthday 50%"
+    old_bill_html = owner_c.get(f"/bills/{latest_bill_id}").data.decode("utf-8")
+    assert "Star Birthday 25%" in old_bill_html
+    assert "₹75.00" in old_bill_html
+    assert "Renamed Birthday 50%" not in old_bill_html
+
+
+def test_part3_menu_groups_combos_pnl_and_atomic_race(auth_client):
+    import threading
+
+    owner_c, app = auth_client
+    today_iso = date.today().isoformat()
+
+    # Add products in distinct menu groups
+    post_with_csrf(
+        owner_c,
+        "/products",
+        {"name": "Veg Puff", "cost": "10", "price": "20", "stock": "10", "dietary_type": "eggless", "menu_group": "for_1"},
+    )
+    post_with_csrf(
+        owner_c,
+        "/products",
+        {"name": "Choco Pastry", "cost": "28", "price": "55", "stock": "5", "dietary_type": "egg", "menu_group": "for_2"},
+    )
+    post_with_csrf(
+        owner_c,
+        "/products",
+        {"name": "Party Box Mini", "cost": "120", "price": "220", "stock": "4", "dietary_type": "eggless", "menu_group": "parties"},
+    )
+    con = sqlite3.connect(app.config["DB"])
+    puff_id = con.execute("SELECT id FROM products WHERE name='Veg Puff'").fetchone()[0]
+    pastry_id = con.execute("SELECT id FROM products WHERE name='Choco Pastry'").fetchone()[0]
+    con.close()
+
+    # Storefront occasion filtering works
+    f1_html = app.test_client().get("/shop?group=for_1").data.decode("utf-8")
+    assert "Veg Puff" in f1_html and "Party Box Mini" not in f1_html
+    parties_html = app.test_client().get("/shop?group=parties").data.decode("utf-8")
+    assert "Party Box Mini" in parties_html and "Veg Puff" not in parties_html
+
+    # Reject combo with only 1 product (even if repeated twice!)
+    bad_same = post_with_csrf(
+        owner_c,
+        "/admin/combos",
+        {
+            "name": "Fake Single Combo",
+            "menu_group": "for_2",
+            "combo_price": "30",
+            "item_pid": [str(puff_id), str(puff_id)],
+            "item_qty": ["1", "2"],
+        },
+        page="/admin/combos",
+        follow_redirects=True,
+    )
+    assert b"at least 2 different products" in bad_same.data
+
+    # Create valid combo: 2x Veg Puff + 1x Choco Pastry (regular ₹95, cost ₹48, combo price ₹80 -> Save ₹15)
+    ok_combo = post_with_csrf(
+        owner_c,
+        "/admin/combos",
+        {
+            "name": "Evening Tea Pair",
+            "description": "Warm snacks to share",
+            "menu_group": "for_2",
+            "combo_price": "80",
+            "item_pid": [str(puff_id), str(pastry_id)],
+            "item_qty": ["2", "1"],
+        },
+        page="/admin/combos",
+        follow_redirects=True,
+    )
+    ok_html = ok_combo.data.decode("utf-8")
+    assert "Created combo &#39;Evening Tea Pair&#39;" in ok_html or "Created combo 'Evening Tea Pair'" in ok_html
+    assert "Save ₹15.00" in ok_html
+
+    # Below-cost warning triggered when combo_price (₹30) < component cost (₹48)
+    bc_combo = post_with_csrf(
+        owner_c,
+        "/admin/combos",
+        {
+            "name": "Loss Combo",
+            "menu_group": "house_parties",
+            "combo_price": "30",
+            "item_pid": [str(puff_id), str(pastry_id)],
+            "item_qty": ["2", "1"],
+        },
+        page="/admin/combos",
+        follow_redirects=True,
+    )
+    assert b"Below-cost warning" in bc_combo.data
+
+    con = sqlite3.connect(app.config["DB"])
+    combo_id = con.execute("SELECT id FROM combos WHERE name='Evening Tea Pair'").fetchone()[0]
+    loss_id = con.execute("SELECT id FROM combos WHERE name='Loss Combo'").fetchone()[0]
+    con.close()
+    # Delete the loss combo so storefront stays clean
+    post_with_csrf(owner_c, f"/admin/combos/{loss_id}/delete", {}, page="/admin/combos")
+
+    # Public /shop shows combo price, savings, dietary label ('Contains Egg' since pastry has egg), ZERO cost!
+    shop_for2 = app.test_client().get("/shop?group=for_2").data.decode("utf-8")
+    assert "Evening Tea Pair" in shop_for2
+    assert "₹80.00" in shop_for2
+    assert "Save ₹15.00" in shop_for2
+    assert "Contains Egg" in shop_for2
+    assert "₹48.00" not in shop_for2  # cost hidden!
+    assert "₹28.00" not in shop_for2
+
+    # Add a 10% offer on Veg Puff -> must apply ONLY to standalone Puff, NOT stack onto combo!
+    post_with_csrf(
+        owner_c,
+        "/offers",
+        {
+            "action": "add",
+            "name": "Puff 10%",
+            "offer_type": "percent",
+            "value": "10",
+            "product_id": str(puff_id),
+            "start_date": today_iso,
+            "end_date": today_iso,
+        },
+        page="/offers",
+    )
+
+    # Customer registers, adds 1 standalone Veg Puff + 1 Evening Tea Pair combo
+    cust = app.test_client()
+    cust.post(
+        "/customer/register",
+        data={
+            "csrf_token": get_csrf(cust, "/customer/register"),
+            "name": "Combo Buyer",
+            "email": "combo@example.com",
+            "phone": "9333300001",
+            "password": "password123",
+            "confirm_password": "password123",
+        },
+    )
+    # RBAC: customer cannot open or mutate /admin/combos
+    assert cust.get("/admin/combos").status_code == 302
+    assert cust.post(
+        f"/admin/combos/{combo_id}/delete",
+        data={"csrf_token": get_csrf(cust, "/shop")},
+    ).status_code == 403
+
+    cust.post(
+        "/cart/add",
+        data={"csrf_token": get_csrf(cust, "/shop"), "product_id": str(puff_id), "qty": "1"},
+    )
+    cust.post(
+        "/cart/combo/add",
+        data={"csrf_token": get_csrf(cust, "/shop"), "combo_id": str(combo_id), "qty": "1"},
+    )
+    cart_html = cust.get("/cart").data.decode("utf-8")
+    assert "Evening Tea Pair" in cart_html
+    assert "Combo saving: −₹15.00" in cart_html
+
+    # Checkout:
+    # Standalone Puff = ₹20 - 10% offer (₹2) = ₹18.00
+    # Combo = ₹95 - ₹15 combo saving = ₹80.00 (NO extra 10% Puff offer stacked!)
+    # Taxable = ₹98.00, GST 5% = ₹4.90, Total = ₹102.90
+    order_resp = cust.post(
+        "/checkout",
+        data={
+            "csrf_token": get_csrf(cust, "/checkout"),
+            "idempotency_key": "part3-combo-order-1",
+            "fulfillment_type": "pickup",
+            "payment_method": "cash_on_pickup",
+        },
+        follow_redirects=True,
+    )
+    order_html = order_resp.data.decode("utf-8")
+    assert "₹102.90" in order_html
+    assert "Combo: Evening Tea Pair" in order_html
+
+    # Verify COMBINED stock deducted: Puff 10 - (1 + 2) = 7; Pastry 5 - 1 = 4
+    con = sqlite3.connect(app.config["DB"])
+    puff_stock, pastry_stock = (
+        con.execute("SELECT stock FROM products WHERE id=?", (puff_id,)).fetchone()[0],
+        con.execute("SELECT stock FROM products WHERE id=?", (pastry_id,)).fetchone()[0],
+    )
+    bill_id = con.execute("SELECT id FROM bills WHERE idempotency_key='part3-combo-order-1'").fetchone()[0]
+    con.close()
+    assert puff_stock == 7
+    assert pastry_stock == 4
+
+    # Verify exact P&L: Sales = ₹98.00, Cost = (3×10 + 1×28) = ₹58.00, Profit = ₹40.00
+    rep_html = owner_c.get(f"/reports?day={today_iso}").data.decode("utf-8")
+    assert "₹98.00" in rep_html
+    assert "₹58.00" in rep_html
+    assert "Profit ₹40.00" in rep_html
+
+    # Download receipt shows Combo tag and hides cost/profit
+    dl_html = cust.get(f"/my-orders/{bill_id}/download").data.decode("utf-8")
+    assert "Combo: Evening Tea Pair" in dl_html
+    assert "₹102.90" in dl_html
+    assert "₹28.00" not in dl_html and "Profit" not in dl_html
+
+    # Edit combo name & price -> old bill stays completely unchanged!
+    post_with_csrf(
+        owner_c,
+        f"/admin/combos/{combo_id}/edit",
+        {
+            "name": "Renamed Combo",
+            "menu_group": "parties",
+            "combo_price": "99",
+            "is_active": "1",
+            "item_pid": [str(puff_id), str(pastry_id)],
+            "item_qty": ["2", "1"],
+        },
+        page=f"/admin/combos/{combo_id}/edit",
+    )
+    assert "Evening Tea Pair" in owner_c.get(f"/bills/{bill_id}").data.decode("utf-8")
+    assert "Renamed Combo" not in owner_c.get(f"/bills/{bill_id}").data.decode("utf-8")
+
+    # Cancel order -> restores ALL 3 Puffs & 1 Pastry cleanly (7->10, 4->5)!
+    post_with_csrf(
+        owner_c,
+        f"/admin/orders/{bill_id}/status",
+        {"new_status": "cancelled"},
+        page="/admin/orders",
+    )
+    con = sqlite3.connect(app.config["DB"])
+    assert con.execute("SELECT stock FROM products WHERE id=?", (puff_id,)).fetchone()[0] == 10
+    assert con.execute("SELECT stock FROM products WHERE id=?", (pastry_id,)).fetchone()[0] == 5
+    # Drop pastry stock to EXACTLY 1 for single-item vs combo atomic race test!
+    with con:
+        con.execute("UPDATE products SET stock = 1 WHERE id=?", (pastry_id,))
+    con.close()
+
+    # Race test: Buyer 1 buys single Choco Pastry (qty 1), Buyer 2 buys combo containing 1x Choco Pastry!
+    b1 = app.test_client()
+    b2 = app.test_client()
+    for client, name, email, phone in (
+        (b1, "Race Single", "rs@example.com", "9111100001"),
+        (b2, "Race Combo", "rc@example.com", "9111100002"),
+    ):
+        client.post(
+            "/customer/register",
+            data={
+                "csrf_token": get_csrf(client, "/customer/register"),
+                "name": name,
+                "email": email,
+                "phone": phone,
+                "password": "password123",
+                "confirm_password": "password123",
+            },
+        )
+    b1.post("/cart/add", data={"csrf_token": get_csrf(b1, "/shop"), "product_id": str(pastry_id), "qty": "1"})
+    b2.post("/cart/combo/add", data={"csrf_token": get_csrf(b2, "/shop"), "combo_id": str(combo_id), "qty": "1"})
+
+    csrf1 = get_csrf(b1, "/checkout")
+    csrf2 = get_csrf(b2, "/checkout")
+    barrier = threading.Barrier(2)
+    outcomes = []
+
+    def place(cli, tok, key):
+        barrier.wait()
+        r = cli.post(
+            "/checkout",
+            data={
+                "csrf_token": tok,
+                "idempotency_key": key,
+                "fulfillment_type": "pickup",
+                "payment_method": "cash_on_pickup",
+            },
+            follow_redirects=True,
+        )
+        outcomes.append(r.data.decode("utf-8"))
+
+    t1 = threading.Thread(target=place, args=(b1, csrf1, "race-sc-1"))
+    t2 = threading.Thread(target=place, args=(b2, csrf2, "race-sc-2"))
+    t1.start()
+    t2.start()
+    t1.join()
+    t2.join()
+
+    won = sum("placed! Please pay cash on pickup." in h for h in outcomes)
+    lost = sum("only has 0 left in stock" in h for h in outcomes)
+    assert won == 1, f"Expected exactly 1 winner, got {won}"
+    assert lost == 1, f"Expected exactly 1 out-of-stock, got {lost}"
+
+    con = sqlite3.connect(app.config["DB"])
+    final_pastry = con.execute("SELECT stock FROM products WHERE id=?", (pastry_id,)).fetchone()[0]
+    con.close()
+    assert final_pastry == 0
+
+
+def test_part4_separate_bulk_menu_seed_and_approval_gate(tmp_path, monkeypatch):
+    import payments
+    from seed import seed_demo_bulk_menu
+
+    db_path = str(tmp_path / "bulk_test.db")
+    seed_database(db_path)
+    bres1 = seed_demo_bulk_menu(db_path)
+    assert bres1["skipped"] is False
+    assert bres1["bulk_options"] == 10
+    # Idempotent second call
+    assert seed_demo_bulk_menu(db_path)["skipped"] is True
+
+    app = create_app()
+    app.config["TESTING"] = True
+    app.config["DB"] = db_path
+    monkeypatch.setenv("RAZORPAY_KEY_ID", "rzp_test_bulkkey")
+    monkeypatch.setenv("RAZORPAY_KEY_SECRET", "bulk_test_secret")
+
+    owner = app.test_client()
+    owner.post(
+        "/setup",
+        data={
+            "csrf_token": get_csrf(owner, "/setup"),
+            "username": "owner",
+            "password": "password123",
+            "confirm_password": "password123",
+        },
+    )
+
+    # Strict separation: bulk options appear on /bulk-orders, NEVER on regular /shop!
+    guest = app.test_client()
+    shop_html = guest.get("/shop").data.decode("utf-8")
+    bulk_html = guest.get("/bulk-orders").data.decode("utf-8")
+    assert "Grand Event All-in-One Pack" in bulk_html
+    assert "Grand Event All-in-One Pack" not in shop_html
+    assert "Office Tea Break Combo" in bulk_html
+    assert "Office Tea Break Combo" not in shop_html
+    # Zero cost/profit leakage on public /bulk-orders
+    assert "Total Cost" not in bulk_html and "Profit" not in bulk_html
+
+    # Register a customer
+    cust = app.test_client()
+    cust.post(
+        "/customer/register",
+        data={
+            "csrf_token": get_csrf(cust, "/customer/register"),
+            "name": "Event Host",
+            "email": "host@example.com",
+            "phone": "9444400001",
+            "password": "password123",
+            "confirm_password": "password123",
+        },
+    )
+    # Customer blocked from /admin/bulk
+    assert cust.get("/admin/bulk").status_code == 302
+    assert cust.post(
+        "/admin/bulk/orders/1/accept",
+        data={"csrf_token": get_csrf(cust, "/bulk-orders")},
+    ).status_code == 403
+
+    con = sqlite3.connect(db_path)
+    office_id = con.execute("SELECT id FROM combos WHERE name='Office Tea Break Combo'").fetchone()[0]
+    puff_before = con.execute("SELECT stock FROM products WHERE name='Veg Puff'").fetchone()[0]
+    bun_before = con.execute("SELECT stock FROM products WHERE name='Masala Bun'").fetchone()[0]
+    con.close()
+
+    today = date.today()
+    # Reject qty below min_qty (20)
+    bad_qty = cust.post(
+        "/bulk-orders/request",
+        data={
+            "csrf_token": get_csrf(cust, "/bulk-orders"),
+            "combo_id": str(office_id),
+            "qty": "5",
+            "preferred_date": (today + timedelta(days=2)).isoformat(),
+            "fulfillment_type": "delivery",
+            "payment_method": "razorpay",
+            "delivery_phone": "9444400001",
+            "delivery_address": "22 Event Hall Road, Vizag",
+        },
+        follow_redirects=True,
+    )
+    assert b"Minimum order quantity" in bad_qty.data
+
+    # Reject preferred_date violating 24h notice period (today)
+    bad_date = cust.post(
+        "/bulk-orders/request",
+        data={
+            "csrf_token": get_csrf(cust, "/bulk-orders"),
+            "combo_id": str(office_id),
+            "qty": "20",
+            "preferred_date": today.isoformat(),
+            "fulfillment_type": "delivery",
+            "payment_method": "razorpay",
+            "delivery_phone": "9444400001",
+            "delivery_address": "22 Event Hall Road, Vizag",
+        },
+        follow_redirects=True,
+    )
+    assert b"requires at least 24 hours notice" in bad_date.data
+
+    # Valid bulk request (20 packs of Office Tea Break Combo: ₹34 each = ₹680 + 5% GST = ₹714.00)
+    req_resp = cust.post(
+        "/bulk-orders/request",
+        data={
+            "csrf_token": get_csrf(cust, "/bulk-orders"),
+            "idempotency_key": "bulk-req-1",
+            "combo_id": str(office_id),
+            "qty": "20",
+            "preferred_date": (today + timedelta(days=2)).isoformat(),
+            "fulfillment_type": "delivery",
+            "payment_method": "razorpay",
+            "delivery_phone": "9444400001",
+            "delivery_address": "22 Event Hall Road, Vizag",
+            "order_notes": "Pack warm before 4 PM",
+        },
+        follow_redirects=True,
+    )
+    req_html = req_resp.data.decode("utf-8")
+    assert "Awaiting owner approval" in req_html
+    assert "Pay with Razorpay" not in req_html
+    assert "₹714.00" in req_html
+
+    con = sqlite3.connect(db_path)
+    req_id = con.execute("SELECT id FROM bills WHERE idempotency_key='bulk-req-1'").fetchone()[0]
+    # Stock MUST NOT be deducted while awaiting approval!
+    assert con.execute("SELECT stock FROM products WHERE name='Veg Puff'").fetchone()[0] == puff_before
+    assert con.execute("SELECT stock FROM products WHERE name='Masala Bun'").fetchone()[0] == bun_before
+    con.close()
+
+    # Server MUST block Razorpay order & verify while awaiting approval!
+    csrf_c = get_csrf(cust, f"/my-orders/{req_id}")
+    blk_ord = cust.post(f"/my-orders/{req_id}/razorpay/order", headers={"X-CSRF-Token": csrf_c})
+    assert blk_ord.status_code == 400
+    assert b"Owner must accept this bulk order before payment" in blk_ord.data
+    blk_ver = cust.post(
+        f"/my-orders/{req_id}/razorpay/verify",
+        headers={"X-CSRF-Token": csrf_c},
+        json={"razorpay_order_id": "x", "razorpay_payment_id": "y", "razorpay_signature": "z"},
+    )
+    assert blk_ver.status_code == 400
+
+    # Pending bulk request MUST NOT count in reports or customer order count!
+    assert "Event Host" not in owner.get(f"/reports?day={today.isoformat()}").data.decode("utf-8")
+    con = sqlite3.connect(db_path)
+    # Seeded Veg Puff stock is 32, Masala Bun is 28 -> plenty for 20 of each!
+    con.close()
+
+    # Owner ACCEPTS the bulk request -> deducts 20 Veg Puff + 20 Masala Bun atomically & unlocks payment!
+    acc_resp = post_with_csrf(
+        owner, f"/admin/bulk/orders/{req_id}/accept", {}, page="/admin/bulk", follow_redirects=True
+    )
+    assert b"accepted! Stock deducted and customer payment is now unlocked" in acc_resp.data
+
+    con = sqlite3.connect(db_path)
+    assert con.execute("SELECT stock FROM products WHERE name='Veg Puff'").fetchone()[0] == puff_before - 20
+    assert con.execute("SELECT stock FROM products WHERE name='Masala Bun'").fetchone()[0] == bun_before - 20
+    con.close()
+
+    # Now customer sees Razorpay payment button on /my-orders/<req_id>!
+    detail_after = cust.get(f"/my-orders/{req_id}").data.decode("utf-8")
+    assert "Pay with Razorpay (Test Mode)" in detail_after
+    assert "Accepted by the bakery!" in detail_after
+
+    # Mock Razorpay order creation -> now returns 200 with exact 71400 paise!
+    monkeypatch.setattr(
+        payments,
+        "create_razorpay_order",
+        lambda amount_paise, receipt, notes=None: (True, {"id": "order_bulk_ok", "amount": amount_paise}),
+    )
+    ok_rzp = cust.post(f"/my-orders/{req_id}/razorpay/order", headers={"X-CSRF-Token": csrf_c})
+    assert ok_rzp.status_code == 200
+    assert ok_rzp.get_json()["amount"] == 71400
+
+    # Reject flow test: submit 2nd pending request, owner REJECTS -> NO stock changed!
+    con = sqlite3.connect(db_path)
+    p_now = con.execute("SELECT stock FROM products WHERE name='Veg Puff'").fetchone()[0]
+    b_now = con.execute("SELECT stock FROM products WHERE name='Masala Bun'").fetchone()[0]
+    con.close()
+    cust.post(
+        "/bulk-orders/request",
+        data={
+            "csrf_token": get_csrf(cust, "/bulk-orders"),
+            "idempotency_key": "bulk-req-2",
+            "combo_id": str(office_id),
+            "qty": "20",
+            "preferred_date": (today + timedelta(days=3)).isoformat(),
+            "fulfillment_type": "pickup",
+            "payment_method": "cash_on_pickup",
+            "delivery_phone": "9444400001",
+        },
+    )
+    con = sqlite3.connect(db_path)
+    req2_id = con.execute("SELECT id FROM bills WHERE idempotency_key='bulk-req-2'").fetchone()[0]
+    con.close()
+    rej = post_with_csrf(
+        owner, f"/admin/bulk/orders/{req2_id}/reject", {"reason": "Oven booked"}, page="/admin/bulk", follow_redirects=True
+    )
+    assert b"No stock was deducted" in rej.data
+    con = sqlite3.connect(db_path)
+    assert con.execute("SELECT stock FROM products WHERE name='Veg Puff'").fetchone()[0] == p_now
+    assert con.execute("SELECT stock FROM products WHERE name='Masala Bun'").fetchone()[0] == b_now
+    con.close()

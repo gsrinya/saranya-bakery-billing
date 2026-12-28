@@ -7,8 +7,8 @@
 </div>
 
 <p class="muted" style="margin-top:-6px;">
-  Exclusive festival offers and bulk order combos strictly for <span class="badge badge-gold">Gold · Star</span> customers
-  (<strong>{{ settings.star_min_orders }}+</strong> orders or <strong>{{ settings.star_min_spend|inr }}+</strong> spent in the last {{ settings.category_window_days }} days).
+  Exclusive festival offers, once-a-year birthday offers, and bulk combos strictly for <span class="badge badge-gold">Gold · Star</span> subscribers
+  (<strong>{{ (settings.star_plan_price or 499)|inr }}</strong> / <strong>{{ settings.star_plan_days or 365 }} days</strong>).
   Eligibility is checked on the server when saving every bill.
 </p>
 
@@ -36,7 +36,15 @@
         {% for o in star_offers %}
         <tr>
           <td data-label="Offer" class="full-row">
-            <strong>{{ o.name }}</strong> <span class="badge badge-gold">Gold · Star Only</span>
+            <strong>{{ o.name }}</strong>
+            {% if o.is_birthday %}
+              <span class="badge badge-gold">Birthday · Star Only</span>
+            {% else %}
+              <span class="badge badge-gold">Gold · Star Only</span>
+            {% endif %}
+            {% if o.event_label %}
+              <span class="badge badge-lunar">{{ o.event_label }}</span>
+            {% endif %}
           </td>
           <td data-label="Saving">
             {% if o.offer_type == 'percent' %}{{ "%.2f"|format(o.value) }}% off
@@ -89,7 +97,7 @@
           <td data-label="Badge"><span class="badge badge-gold">Gold · Star</span></td>
           <td data-label="Orders" class="num">{{ c.window_orders }}</td>
           <td data-label="Spent" class="num">{{ c.window_spent|inr }}</td>
-          <td data-label="Action"><a href="{{ url_for('billing') }}" class="btn btn-secondary btn-sm btn-touch">Make bill</a></td>
+          <td data-label="Action"><a href="{{ url_for('customer_detail', cid=c.id) }}" class="btn btn-secondary btn-sm btn-touch">Membership</a></td>
         </tr>
         {% endfor %}
       </tbody>
@@ -100,7 +108,7 @@
   {% endif %}
 </div>
 
-<h2>How Other Customers Can Reach Star (Gold)</h2>
+<h2>How Other Customers Can Unlock Star (Gold)</h2>
 <div class="card">
   {% if non_star_members %}
   <div class="table-wrap">

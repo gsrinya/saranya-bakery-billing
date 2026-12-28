@@ -1,7 +1,10 @@
 {% extends "base.html" %}
 {% block title %}Products — {{ bakery_name }}{% endblock %}
 {% block body %}
-<h1>Products</h1>
+<div class="page-head">
+  <h1>Products</h1>
+  <a href="{{ url_for('admin_combos') }}" class="btn btn-secondary btn-sm">Manage Combos</a>
+</div>
 
 <div class="card">
   <h2 style="margin-top:0;">Add new product</h2>
@@ -32,6 +35,14 @@
           <option value="standard">Standard</option>
           <option value="eggless">Eggless</option>
           <option value="egg">Contains Egg</option>
+        </select>
+      </label>
+      <label class="field">
+        Menu occasion group
+        <select name="menu_group">
+          {% for gkey, glabel in menu_groups %}
+            <option value="{{ gkey }}">{{ glabel }}</option>
+          {% endfor %}
         </select>
       </label>
       <label class="field">
@@ -79,6 +90,7 @@
             <strong>{{ p.name }}</strong>
             {% if p.dietary_type == 'eggless' %}<span class="badge badge-eggless" style="font-size:0.72rem;">Eggless</span>
             {% elif p.dietary_type == 'egg' %}<span class="badge badge-egg" style="font-size:0.72rem;">Egg</span>{% endif %}
+            <span class="badge badge-regular" style="font-size:0.72rem;">{{ menu_group_labels.get(p.menu_group or 'for_1', 'For 1') }}</span>
             {% if p.available_from or p.available_to %}
               <div class="muted" style="font-size:0.76rem;">Special: {{ p.available_from or 'any' }} &rarr; {{ p.available_to or 'any' }}</div>
             {% endif %}

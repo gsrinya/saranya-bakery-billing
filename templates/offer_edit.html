@@ -1,0 +1,112 @@
+{% extends "base.html" %}
+{% block title %}Edit Offer — {{ bakery_name }}{% endblock %}
+{% block body %}
+<div class="page-head">
+  <h1>Edit Offer</h1>
+  <a href="{{ url_for('offers_page') }}" class="btn btn-secondary btn-sm">&larr; Offers</a>
+</div>
+
+{% if offer.below_cost_warning %}
+<div class="flash error" role="alert">
+  &#9888; {{ offer.below_cost_warning }}
+</div>
+{% endif %}
+
+<div class="card" style="max-width: 760px;">
+  <p class="muted" style="margin-top:0;">Past bills keep their saved offer names and discounts even after you edit or pause this offer.</p>
+  <form method="post" class="form-stack">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <div class="form-grid">
+      <label class="field">
+        Offer name
+        <input type="text" name="name" value="{{ offer.name }}" required>
+      </label>
+      <label class="field">
+        Offer type
+        <select name="offer_type">
+          <option value="percent" {{ 'selected' if offer.offer_type == 'percent' }}>Percentage (% off)</option>
+          <option value="flat" {{ 'selected' if offer.offer_type == 'flat' }}>Flat amount (₹ off)</option>
+          <option value="combo" {{ 'selected' if offer.offer_type == 'combo' }}>Combo bundle (₹ off per bundle)</option>
+        </select>
+      </label>
+      <label class="field">
+        Value (% or ₹ saving)
+        <input type="number" name="value" min="0.01" step="0.01" value="{{ offer.value }}" required>
+      </label>
+    </div>
+
+    <div class="form-grid">
+      <label class="field">
+        Product A (blank = whole bill for % / flat)
+        <select name="product_id">
+          <option value="">All items / Whole bill</option>
+          {% for p in products %}
+            <option value="{{ p.id }}" {{ 'selected' if offer.product_id == p.id }}>{{ p.name }} (Cost {{ p.cost|inr }}, Price {{ p.price|inr }})</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label class="field">
+        Combo qty A
+        <input type="number" name="combo_qty_a" min="1" step="1" value="{{ offer.combo_qty_a or 1 }}">
+      </label>
+      <label class="field">
+        Combo Product B (optional)
+        <select name="combo_product_id">
+          <option value="">None (single-item bundle)</option>
+          {% for p in products %}
+            <option value="{{ p.id }}" {{ 'selected' if offer.combo_product_id == p.id }}>{{ p.name }} ({{ p.price|inr }})</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label class="field">
+        Combo qty B
+        <input type="number" name="combo_qty_b" min="1" step="1" value="{{ offer.combo_qty_b or 1 }}">
+      </label>
+    </div>
+
+    <div class="form-grid">
+      <label class="field">
+        Event / occasion label (optional)
+        <input type="text" name="event_label" maxlength="80" value="{{ offer.event_label or '' }}" placeholder="e.g. Anniversary Week">
+      </label>
+      <label class="field">
+        Festival tag (optional)
+        <select name="festival_key">
+          <option value="">General / Any</option>
+          {% for fk in fest_keys %}
+            <option value="{{ fk.theme_key }}" {{ 'selected' if offer.festival_key == fk.theme_key }}>{{ fk.name }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label class="field">
+        Start date
+        <input type="date" name="start_date" value="{{ offer.start_date }}" required>
+      </label>
+      <label class="field">
+        End date
+        <input type="date" name="end_date" value="{{ offer.end_date }}" required>
+      </label>
+    </div>
+
+    <div style="display:flex; flex-direction:column; gap:8px;">
+      <label style="display:inline-flex; align-items:center; gap:8px; font-weight:600; cursor:pointer;">
+        <input type="checkbox" name="is_active" value="1" {% if offer.is_active %}checked{% endif %} style="width:18px; height:18px;">
+        Active (uncheck to pause this offer)
+      </label>
+      <label style="display:inline-flex; align-items:center; gap:8px; font-weight:600; cursor:pointer;">
+        <input type="checkbox" name="star_only" value="1" {% if offer.star_only %}checked{% endif %} style="width:18px; height:18px;">
+        Star subscribers only
+      </label>
+      <label style="display:inline-flex; align-items:center; gap:8px; font-weight:600; cursor:pointer;">
+        <input type="checkbox" name="is_birthday" value="1" {% if offer.is_birthday %}checked{% endif %} style="width:18px; height:18px;">
+        Birthday offer (Star subscribers only, exact birth day &amp; month, once per year; % or ₹ flat only)
+      </label>
+    </div>
+
+    <div class="actions">
+      <button type="submit">Save changes</button>
+      <a href="{{ url_for('offers_page') }}" class="btn btn-secondary">Cancel</a>
+    </div>
+  </form>
+</div>
+{% endblock %}

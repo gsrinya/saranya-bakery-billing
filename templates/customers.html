@@ -7,9 +7,9 @@
 </div>
 
 <p class="muted" style="margin-top:-6px;">
-  Loyalty categories update automatically from active orders in the last <strong>{{ settings.category_window_days }} days</strong>:
-  <span class="badge badge-gold">Gold · Star</span> ({{ settings.star_min_orders }}+ orders or {{ settings.star_min_spend|inr }}+ spent),
-  <span class="badge badge-silver">Silver · Regular</span> ({{ settings.regular_min_orders }}–{{ settings.star_min_orders - 1 }} orders &amp; under {{ settings.star_min_spend|inr }}),
+  Loyalty badges:
+  <span class="badge badge-gold">Gold · Star</span> (active Star Membership subscription: {{ (settings.star_plan_price or 499)|inr }} / {{ settings.star_plan_days or 365 }} days),
+  <span class="badge badge-silver">Silver · Regular</span> ({{ settings.regular_min_orders }}+ active orders in last {{ settings.category_window_days }} days),
   <span class="badge badge-bronze">Bronze · Normal</span> (everyone else).
 </p>
 

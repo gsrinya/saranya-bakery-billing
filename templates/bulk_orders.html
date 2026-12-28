@@ -1,0 +1,124 @@
+{% extends "base.html" %}
+{% block title %}Bulk Orders Menu — {{ bakery_name }}{% endblock %}
+{% block body %}
+<div class="page-head">
+  <div>
+    <h1>Bulk Orders Menu</h1>
+    <div class="muted">Separate catering &amp; bulk packs for birthdays, offices, house parties, and events.</div>
+  </div>
+  <div class="actions">
+    <a href="{{ url_for('shop') }}" class="btn btn-secondary btn-sm">Regular Menu</a>
+    {% if is_customer %}
+      <a href="{{ url_for('my_orders') }}" class="btn btn-secondary btn-sm">My Orders</a>
+    {% endif %}
+  </div>
+</div>
+
+<div class="flash info" role="note">
+  <strong>How bulk orders work:</strong> Choose a pack, quantity (meeting the minimum), preferred date (respecting notice period), and special instructions.
+  <strong>No payment is collected upfront</strong> — the bakery owner will review and accept your request first, and payment unlocks once accepted.
+</div>
+
+{% if not is_customer and not is_owner %}
+<div class="card" style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; background:#fffaf2; border-color:#e5cda8;">
+  <span>Sign in with a customer account to submit a bulk order request.</span>
+  <div class="actions">
+    <a href="{{ url_for('customer_login', next=url_for('bulk_orders')) }}" class="btn btn-sm">Sign in</a>
+    <a href="{{ url_for('customer_register', next=url_for('bulk_orders')) }}" class="btn btn-secondary btn-sm">Create account</a>
+  </div>
+</div>
+{% endif %}
+
+{% if bulk_items %}
+<div class="bulk-grid" style="display:grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 310px), 1fr)); gap: 16px;">
+  {% for item in bulk_items %}
+  <div class="card" style="margin-bottom:0; min-width:0; display:flex; flex-direction:column; gap:10px;">
+    <div>
+      <div style="display:flex; justify-content:space-between; align-items:start; gap:8px;">
+        <h2 style="margin:0; font-size:1.12rem;">{{ item.name }}</h2>
+        <span class="badge badge-bulk">{{ 'Bulk Combo' if item.is_combo else 'Bulk Pack' }}</span>
+      </div>
+      <div class="muted" style="font-size:0.86rem; margin-top:4px;">{{ item.items_summary }}</div>
+      {% if item.description %}
+        <div class="muted" style="font-size:0.84rem; margin-top:4px;">{{ item.description }}</div>
+      {% endif %}
+    </div>
+
+    <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+      {% if item.dietary_type == 'eggless' %}
+        <span class="diet-chip diet-eggless">Eggless</span>
+      {% elif item.dietary_type == 'egg' %}
+        <span class="diet-chip diet-egg">Contains Egg</span>
+      {% endif %}
+      <span class="badge badge-regular">Min qty: {{ item.min_qty }}</span>
+      <span class="badge badge-lunar">Notice: {{ item.notice_hours }}h</span>
+      {% if item.saving > 0 %}
+        <span class="badge ok">Save {{ item.saving | inr }}/pack</span>
+      {% endif %}
+    </div>
+
+    <div style="display:flex; align-items:baseline; gap:8px; font-variant-numeric:tabular-nums;">
+      <span style="font-size:1.25rem; font-weight:700;">{{ item.combo_price | inr }}</span>
+      <span class="muted" style="font-size:0.85rem;">per pack</span>
+      {% if item.saving > 0 %}
+        <s class="muted" style="font-size:0.88rem;">{{ item.regular_total | inr }}</s>
+      {% endif %}
+    </div>
+
+    {% if is_customer %}
+    <form method="post" action="{{ url_for('submit_bulk_request') }}" class="form-stack" style="margin-top:auto; border-top:1px dashed var(--border); padding-top:10px;">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="combo_id" value="{{ item.id }}">
+      <input type="hidden" name="idempotency_key" value="bulk-{{ item.id }}-{{ today_iso }}-{{ range(100000, 999999)|random }}">
+      <div class="form-grid" style="grid-template-columns: 1fr 1fr;">
+        <label class="field">
+          Qty (min {{ item.min_qty }})
+          <input type="number" name="qty" min="{{ item.min_qty }}" step="1" value="{{ item.min_qty }}" required>
+        </label>
+        <label class="field">
+          Preferred date
+          <input type="date" name="preferred_date" min="{{ item.earliest_date }}" value="{{ item.earliest_date }}" required>
+        </label>
+      </div>
+      <div class="form-grid" style="grid-template-columns: 1fr 1fr;">
+        <label class="field">
+          Fulfillment
+          <select name="fulfillment_type">
+            <option value="pickup">Pickup</option>
+            <option value="delivery">Delivery</option>
+          </select>
+        </label>
+        <label class="field">
+          Payment (after approval)
+          <select name="payment_method">
+            <option value="cash_on_pickup">Cash on pickup</option>
+            <option value="razorpay">Razorpay (Test Mode)</option>
+          </select>
+        </label>
+      </div>
+      <label class="field">
+        Contact phone
+        <input type="tel" name="delivery_phone" value="{{ customer.phone or '' if customer else '' }}" placeholder="10-digit mobile number" required>
+      </label>
+      <label class="field">
+        Delivery address (required for delivery)
+        <input type="text" name="delivery_address" maxlength="400" placeholder="House/flat, street, landmark, city">
+      </label>
+      <label class="field">
+        Special instructions (optional)
+        <input type="text" name="order_notes" maxlength="400" placeholder="e.g. Less sweet, pack in 2 boxes, name on cake">
+      </label>
+      <button type="submit" class="mobile-full">Request Bulk Order</button>
+    </form>
+    {% elif not is_owner %}
+      <a href="{{ url_for('customer_login', next=url_for('bulk_orders')) }}" class="btn btn-secondary btn-sm mobile-full" style="margin-top:auto;">Sign in to Request</a>
+    {% endif %}
+  </div>
+  {% endfor %}
+</div>
+{% else %}
+<div class="card empty">
+  No bulk order options are available yet. Ask the owner to add items on Bulk Orders Management or run <code>python seed.py --with-bulk</code>.
+</div>
+{% endif %}
+{% endblock %}

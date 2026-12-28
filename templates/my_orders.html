@@ -34,7 +34,13 @@
           <td data-label="Date">{{ o.day }}</td>
           <td data-label="Type">{{ fulfillment_labels.get(o.fulfillment_type, o.fulfillment_type) }}</td>
           <td data-label="Status">
-            <span class="badge badge-st-{{ o.order_status }}">{{ order_status_labels.get(o.order_status, o.order_status) }}</span>
+            {% if o.is_bulk_request and o.approval_status == 'pending' %}
+              <span class="badge badge-st-preparing">Awaiting Approval</span>
+            {% elif o.is_bulk_request and o.approval_status == 'rejected' %}
+              <span class="badge low">Rejected</span>
+            {% else %}
+              <span class="badge badge-st-{{ o.order_status }}">{{ order_status_labels.get(o.order_status, o.order_status) }}</span>
+            {% endif %}
           </td>
           <td data-label="Payment">
             {% if o.payment_status == 'paid' %}

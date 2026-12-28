@@ -39,6 +39,14 @@
         </select>
       </label>
       <label class="field">
+        Menu occasion group
+        <select name="menu_group">
+          {% for gkey, glabel in menu_groups %}
+            <option value="{{ gkey }}" {{ 'selected' if (product.menu_group or 'for_1') == gkey }}>{{ glabel }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label class="field">
         Festival special (optional)
         <select name="festival_key">
           <option value="">Regular item</option>

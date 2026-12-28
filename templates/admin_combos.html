@@ -1,0 +1,138 @@
+{% extends "base.html" %}
+{% block title %}Menu Combos — {{ bakery_name }}{% endblock %}
+{% block body %}
+<div class="page-head">
+  <h1>Regular Menu Combos</h1>
+  <div class="actions">
+    <a href="{{ url_for('products') }}" class="btn btn-secondary btn-sm">Products</a>
+    <a href="{{ url_for('shop') }}" class="btn btn-secondary btn-sm">View shop</a>
+  </div>
+</div>
+
+<p class="muted" style="margin-top:-4px;">
+  Create bundles of <strong>2 or more products</strong> grouped by occasion (For 1, For 2, Parties, House Parties, Other Events).
+  Component stock is deducted automatically on every sale and restored on void/cancel. Past bills never change when a combo is edited or deleted.
+</p>
+
+<div class="card">
+  <h2 style="margin-top:0;">Create new combo</h2>
+  {% if products|length < 2 %}
+    <div class="empty">Add at least 2 products on the <a href="{{ url_for('products') }}">Products</a> page before creating a combo.</div>
+  {% else %}
+  <form method="post" class="form-stack" id="combo-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <div class="form-grid">
+      <label class="field">
+        Combo name
+        <input type="text" name="name" maxlength="100" placeholder="e.g. Evening Tea Pair" required>
+      </label>
+      <label class="field">
+        Occasion group
+        <select name="menu_group">
+          {% for gkey, glabel in menu_groups %}
+            <option value="{{ gkey }}" {{ 'selected' if gkey == 'for_2' }}>{{ glabel }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label class="field">
+        Combo price (₹)
+        <input type="number" name="combo_price" min="0.01" step="0.01" inputmode="decimal" placeholder="85.00" required>
+      </label>
+    </div>
+
+    <label class="field">
+      Short description (optional)
+      <input type="text" name="description" maxlength="300" placeholder="e.g. Perfect warm snacks to share for two">
+    </label>
+
+    <div>
+      <strong style="display:block; margin-bottom:6px;">Included items (pick 2 or more different products)</strong>
+      <div id="combo-rows" class="form-stack" style="gap:8px;">
+        {% for idx in range(4) %}
+        <div class="form-grid" style="grid-template-columns: 1fr 120px; align-items:end;">
+          <label class="field">
+            Product {{ idx + 1 }}{% if idx >= 2 %} (optional){% endif %}
+            <select name="item_pid" {% if idx < 2 %}required{% endif %}>
+              <option value="">-- Select product --</option>
+              {% for p in products %}
+                <option value="{{ p.id }}">{{ p.name }} (Cost {{ p.cost|inr }}, Price {{ p.price|inr }}, Stock {{ p.stock }})</option>
+              {% endfor %}
+            </select>
+          </label>
+          <label class="field">
+            Qty
+            <input type="number" name="item_qty" min="1" step="1" value="1">
+          </label>
+        </div>
+        {% endfor %}
+      </div>
+    </div>
+
+    <div>
+      <button type="submit" class="mobile-full">Create combo</button>
+    </div>
+  </form>
+  {% endif %}
+</div>
+
+<div class="card">
+  <h2 style="margin-top:0;">All regular combos ({{ combos|length }})</h2>
+  {% if combos %}
+  <div class="table-wrap">
+    <table class="responsive">
+      <thead>
+        <tr>
+          <th>Combo</th>
+          <th>Occasion</th>
+          <th>Included items</th>
+          <th class="num">Regular</th>
+          <th class="num">Cost</th>
+          <th class="num">Combo price</th>
+          <th class="num">Avail.</th>
+          <th>Status</th>
+          <th>Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for c in combos %}
+        <tr class="{{ 'row-voided' if not c.is_active }}">
+          <td data-label="Combo" class="full-row">
+            <strong>{{ c.name }}</strong>
+            {% if c.dietary_type == 'eggless' %}<span class="diet-chip diet-eggless">Eggless</span>
+            {% elif c.dietary_type == 'egg' %}<span class="diet-chip diet-egg">Egg</span>{% endif %}
+            {% if c.saving > 0 %}<span class="badge ok">Save {{ c.saving|inr }}</span>{% endif %}
+            {% if c.description %}<div class="muted" style="font-size:0.8rem;">{{ c.description }}</div>{% endif %}
+            {% if c.below_cost_warning %}<div class="loss" style="font-size:0.8rem; margin-top:2px;">&#9888; {{ c.below_cost_warning }}</div>{% endif %}
+          </td>
+          <td data-label="Occasion"><span class="badge badge-regular">{{ c.menu_group_label }}</span></td>
+          <td data-label="Items">{{ c.items_summary }}</td>
+          <td data-label="Regular" class="num">{{ c.regular_total|inr }}</td>
+          <td data-label="Cost" class="num">{{ c.total_cost|inr }}</td>
+          <td data-label="Combo price" class="num"><strong>{{ c.combo_price|inr }}</strong></td>
+          <td data-label="Avail." class="num"><span class="badge {{ 'low' if c.available_combos <= 2 else 'ok' }}">{{ c.available_combos }}</span></td>
+          <td data-label="Status">
+            {% if c.is_active %}<span class="badge ok">Active</span>{% else %}<span class="badge">Paused</span>{% endif %}
+          </td>
+          <td data-label="Actions">
+            <div class="actions">
+              <a href="{{ url_for('edit_combo', combo_id=c.id) }}" class="btn btn-secondary btn-sm btn-touch">Edit</a>
+              <form method="post" action="{{ url_for('toggle_combo', combo_id=c.id) }}" style="margin:0;">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <button type="submit" class="btn-secondary btn-sm btn-touch">{{ 'Pause' if c.is_active else 'Enable' }}</button>
+              </form>
+              <form method="post" action="{{ url_for('delete_combo', combo_id=c.id) }}" style="margin:0;" data-confirm="Delete combo {{ c.name }}? Past bills stay unchanged.">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <button type="submit" class="btn-danger btn-sm btn-touch">Delete</button>
+              </form>
+            </div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="empty">No combos created yet. Add your first multi-product combo above!</div>
+  {% endif %}
+</div>
+{% endblock %}

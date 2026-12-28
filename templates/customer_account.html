@@ -24,9 +24,53 @@
     </div>
   </div>
   <div class="progress-wrap" style="margin-top:12px;">
-    <div class="progress-track"><div class="progress-fill" style="width: {{ customer.orders_pct }}%;"></div></div>
-    <div class="progress-note">{{ customer.progress_text }}</div>
+    {% if customer.star_subscription %}
+      <div class="progress-note"><strong>Star Membership active until {{ customer.star_subscription.end_date }}.</strong> Enjoy Star-only offers and your once-a-year birthday offer!</div>
+    {% else %}
+      <div class="progress-track"><div class="progress-fill" style="width: {{ customer.orders_pct }}%;"></div></div>
+      <div class="progress-note">{{ customer.progress_text }}</div>
+      <div class="muted" style="font-size:0.82rem; margin-top:4px;">Ask at the bakery counter to activate Star Membership ({{ (settings.star_plan_price or 499)|inr }} / {{ settings.star_plan_days or 365 }} days).</div>
+    {% endif %}
   </div>
+</div>
+
+<div class="card">
+  <h2 style="margin-top:0;">Birthday (Optional — No Year Stored)</h2>
+  <p class="muted" style="margin-top:-4px;">
+    We only ask for your <strong>day and month</strong> — never your birth year.
+    {% if customer.category == 'Star' %}
+      As a Star subscriber, eligible birthday offers apply automatically on your exact birthday (once per year).
+    {% else %}
+      Star subscribers unlock once-a-year birthday offers automatically on their exact birthday.
+    {% endif %}
+  </p>
+  <form method="post" action="{{ url_for('update_customer_birthday') }}" class="form-grid" style="align-items:flex-end;">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label class="field">
+      Day
+      <select name="birth_day">
+        <option value="">-- Day --</option>
+        {% for d in range(1, 32) %}
+          <option value="{{ d }}" {{ 'selected' if customer.birth_day == d }}>{{ d }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label class="field">
+      Month
+      <select name="birth_month">
+        <option value="">-- Month --</option>
+        {% for mnum, mname in month_names %}
+          <option value="{{ mnum }}" {{ 'selected' if customer.birth_month == mnum }}>{{ mname }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <div>
+      <button type="submit" class="btn-secondary btn-touch">Save birthday</button>
+    </div>
+  </form>
+  {% if customer.birthday_label %}
+    <div class="muted" style="font-size:0.85rem; margin-top:8px;">Saved birthday: <strong>{{ customer.birthday_label }}</strong></div>
+  {% endif %}
 </div>
 
 <div class="card">

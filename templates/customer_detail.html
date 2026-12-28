@@ -7,6 +7,9 @@
     <div class="actions">
       <span class="badge {{ customer.badge_class }}">{{ customer.badge_label }}</span>
       <span class="muted">Phone: {{ customer.phone or 'Not provided' }}</span>
+      {% if customer.birthday_label %}
+        <span class="badge badge-lunar">Birthday: {{ customer.birthday_label }}</span>
+      {% endif %}
     </div>
   </div>
   <div class="actions">
@@ -35,27 +38,46 @@
 </div>
 
 <div class="card">
-  <h2 style="margin-top:0;">Loyalty Progress ({{ customer.window_start }} to {{ customer.window_end }})</h2>
+  <h2 style="margin-top:0;">Star Membership Subscription</h2>
   <p style="margin:0 0 12px;">
     Current badge: <span class="badge {{ customer.badge_class }}">{{ customer.badge_label }}</span> —
     <strong>{{ customer.progress_text }}</strong>
   </p>
-  <div class="form-grid">
-    <div>
-      <div class="progress-note" style="margin-bottom:4px;">
-        Orders goal ({{ customer.window_orders }} / {{ settings.regular_min_orders if customer.category == 'Normal' else settings.star_min_orders }})
-      </div>
-      <div class="progress-track">
-        <div class="progress-fill" style="width: {{ customer.orders_pct }}%;"></div>
-      </div>
+  {% if customer.star_subscription %}
+    <div style="padding:10px 12px; border:1px solid #d4af37; background:#fffbeb; border-radius:8px; margin-bottom:12px;">
+      <strong>Active:</strong> {{ customer.star_subscription.plan_name }}
+      · {{ customer.star_subscription.start_date }} &rarr; <strong>{{ customer.star_subscription.end_date }}</strong>
+      ({{ customer.star_subscription.price|inr }})
     </div>
-    <div>
-      <div class="progress-note" style="margin-bottom:4px;">
-        Star spend goal ({{ customer.window_spent|inr }} / {{ settings.star_min_spend|inr }})
-      </div>
-      <div class="progress-track">
-        <div class="progress-fill spend" style="width: {{ customer.spend_pct }}%;"></div>
-      </div>
+  {% endif %}
+  <div class="actions" style="flex-wrap:wrap; align-items:flex-end;">
+    <form method="post" action="{{ url_for('manage_star_subscription', cid=customer.id) }}" class="inline-form" style="gap:8px; flex-wrap:wrap; align-items:flex-end;">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="action" value="activate">
+      <label class="field" style="min-width:110px;">
+        Days
+        <input type="number" name="days" min="1" max="1825" value="{{ settings.star_plan_days or 365 }}" required>
+      </label>
+      <label class="field" style="min-width:120px;">
+        Price (₹)
+        <input type="number" name="price" min="0" step="0.01" value="{{ settings.star_plan_price or 499 }}" required>
+      </label>
+      <button type="submit" class="btn-touch">{{ 'Extend Star Membership' if customer.star_subscription else 'Activate Star Membership' }}</button>
+    </form>
+    {% if customer.star_subscription %}
+      <form method="post" action="{{ url_for('manage_star_subscription', cid=customer.id) }}" style="margin:0;" data-confirm="Cancel active Star Membership for {{ customer.name }}?">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <input type="hidden" name="action" value="cancel">
+        <button type="submit" class="btn-danger btn-touch">Cancel Membership</button>
+      </form>
+    {% endif %}
+  </div>
+  <div style="margin-top:14px;">
+    <div class="progress-note" style="margin-bottom:4px;">
+      Regular (Silver) order progress ({{ customer.window_orders }} / {{ settings.regular_min_orders }} orders in last {{ settings.category_window_days }} days)
+    </div>
+    <div class="progress-track">
+      <div class="progress-fill" style="width: {{ customer.orders_pct }}%;"></div>
     </div>
   </div>
 </div>

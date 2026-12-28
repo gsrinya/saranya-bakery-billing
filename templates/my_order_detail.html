@@ -61,6 +61,19 @@
   {% if bill.order_notes %}
     <div style="font-size:0.88rem; margin-bottom:8px;"><strong>Notes:</strong> {{ bill.order_notes }}</div>
   {% endif %}
+  {% if bill.is_bulk_request %}
+    <div class="flash {{ 'info' if bill.approval_status == 'pending' else 'success' if bill.approval_status == 'approved' else 'error' }}" style="font-size:0.9rem;">
+      <strong>Bulk Order Request</strong>
+      {% if bill.preferred_date %} · Preferred date: <strong>{{ bill.preferred_date }}</strong>{% endif %}
+      {% if bill.approval_status == 'pending' %}
+        <div>Awaiting owner approval. Payment will unlock once accepted.</div>
+      {% elif bill.approval_status == 'approved' %}
+        <div>Accepted by the bakery! Proceed with payment/pickup as selected.</div>
+      {% else %}
+        <div>Rejected by the bakery{% if bill.rejection_reason %}: {{ bill.rejection_reason }}{% endif %}.</div>
+      {% endif %}
+    </div>
+  {% endif %}
   {% if can_pay_razorpay %}
     <div class="flash info no-print" style="font-size:0.88rem;">
       {% if razorpay_ready %}
@@ -97,6 +110,9 @@
         <tr>
           <td>
             {{ item.product_name }}
+            {% if item.combo_name %}
+              <div class="muted" style="font-size:0.78rem;">Combo: {{ item.combo_name }}</div>
+            {% endif %}
             {% if item.offer_name %}
               <div class="muted" style="font-size:0.78rem;">Offer: {{ item.offer_name }} (−{{ item.offer_saving | inr }})</div>
             {% endif %}

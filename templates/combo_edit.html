@@ -1,0 +1,79 @@
+{% extends "base.html" %}
+{% block title %}Edit {{ combo.name }} — {{ bakery_name }}{% endblock %}
+{% block body %}
+<div class="page-head">
+  <h1>Edit Combo</h1>
+  <a href="{{ url_for('admin_combos') }}" class="btn btn-secondary btn-sm">&larr; Back to combos</a>
+</div>
+
+{% if combo.below_cost_warning %}
+<div class="flash error" role="alert">
+  &#9888; {{ combo.below_cost_warning }}
+</div>
+{% endif %}
+
+<div class="card" style="max-width: 760px;">
+  <p class="muted" style="margin-top:0;">Past bills keep their saved combo names and prices even after editing or pausing.</p>
+  <form method="post" class="form-stack">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <div class="form-grid">
+      <label class="field">
+        Combo name
+        <input type="text" name="name" maxlength="100" value="{{ combo.name }}" required>
+      </label>
+      <label class="field">
+        Occasion group
+        <select name="menu_group">
+          {% for gkey, glabel in menu_groups %}
+            <option value="{{ gkey }}" {{ 'selected' if combo.menu_group == gkey }}>{{ glabel }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label class="field">
+        Combo price (₹)
+        <input type="number" name="combo_price" min="0.01" step="0.01" value="{{ combo.combo_price }}" required>
+      </label>
+    </div>
+
+    <label class="field">
+      Short description (optional)
+      <input type="text" name="description" maxlength="300" value="{{ combo.description }}">
+    </label>
+
+    <div>
+      <strong style="display:block; margin-bottom:6px;">Included items (pick 2 or more different products)</strong>
+      <div class="form-stack" style="gap:8px;">
+        {% set total_slots = [combo.components|length + 2, 4]|max %}
+        {% for idx in range(total_slots) %}
+        {% set comp = combo.components[idx] if idx < combo.components|length else none %}
+        <div class="form-grid" style="grid-template-columns: 1fr 120px; align-items:end;">
+          <label class="field">
+            Product {{ idx + 1 }}
+            <select name="item_pid">
+              <option value="">-- None --</option>
+              {% for p in products %}
+                <option value="{{ p.id }}" {{ 'selected' if comp and comp.product_id == p.id }}>{{ p.name }} (Cost {{ p.cost|inr }}, Price {{ p.price|inr }}, Stock {{ p.stock }})</option>
+              {% endfor %}
+            </select>
+          </label>
+          <label class="field">
+            Qty
+            <input type="number" name="item_qty" min="1" step="1" value="{{ comp.qty if comp else 1 }}">
+          </label>
+        </div>
+        {% endfor %}
+      </div>
+    </div>
+
+    <label style="display:inline-flex; align-items:center; gap:8px; font-weight:600; cursor:pointer;">
+      <input type="checkbox" name="is_active" value="1" {% if combo.is_active %}checked{% endif %} style="width:18px; height:18px;">
+      Active on storefront and billing
+    </label>
+
+    <div class="actions">
+      <button type="submit">Save changes</button>
+      <a href="{{ url_for('admin_combos') }}" class="btn btn-secondary">Cancel</a>
+    </div>
+  </form>
+</div>
+{% endblock %}

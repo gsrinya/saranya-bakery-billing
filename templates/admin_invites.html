@@ -1,0 +1,94 @@
+{% extends "base.html" %}
+{% block title %}Owner Invites — {{ bakery_name }}{% endblock %}
+{% block body %}
+<div class="page-head">
+  <div>
+    <h1>Owner Invites</h1>
+    <div class="muted">Create one-time expiring links to invite a co-owner or manager. Public owner sign-up is closed.</div>
+  </div>
+  <a href="{{ url_for('settings_page') }}" class="btn btn-secondary btn-sm">&larr; Settings</a>
+</div>
+
+{% if new_invite_url %}
+<div class="card" style="background:#e7f6ec; border-color:#7cc496;">
+  <strong class="gain">One-time invite link created (expires {{ new_invite_expires }})</strong>
+  <p class="muted" style="margin:4px 0 8px;">Copy and share this link securely. For safety, only its hash is stored — it will <strong>not</strong> be shown again after you leave this page.</p>
+  <input type="text" readonly value="{{ new_invite_url }}" aria-label="One-time owner invite URL" style="font-family:monospace; font-size:0.86rem;">
+</div>
+{% endif %}
+
+<div class="card" style="max-width:720px;">
+  <h2 style="margin-top:0;">Create new invite link</h2>
+  <form method="post" class="form-grid">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label class="field">
+      Label / note (optional)
+      <input type="text" name="label" maxlength="80" placeholder="e.g. Store Manager">
+    </label>
+    <label class="field">
+      Invited email (optional)
+      <input type="email" name="email" placeholder="coowner@example.com">
+    </label>
+    <label class="field">
+      Expires in (hours, 1–72)
+      <input type="number" name="expires_hours" min="1" max="72" value="24" required>
+    </label>
+    <div>
+      <button type="submit" class="mobile-full">Generate invite link</button>
+    </div>
+  </form>
+</div>
+
+<div class="card">
+  <h2 style="margin-top:0;">Invite history ({{ invites|length }})</h2>
+  {% if invites %}
+  <div class="table-wrap">
+    <table class="responsive">
+      <thead>
+        <tr>
+          <th>Label</th>
+          <th>Email</th>
+          <th>Created by</th>
+          <th>Expires</th>
+          <th>Status</th>
+          <th>Action</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for inv in invites %}
+        <tr>
+          <td data-label="Label"><strong>{{ inv.label or 'Owner invite' }}</strong></td>
+          <td data-label="Email">{{ inv.email or '—' }}</td>
+          <td data-label="Created by">{{ inv.created_by_name or '—' }}</td>
+          <td data-label="Expires" style="white-space:nowrap;">{{ inv.expires_at[:16]|replace('T', ' ') }}</td>
+          <td data-label="Status">
+            {% if inv.status == 'Active' %}
+              <span class="badge ok">Active</span>
+            {% elif inv.status == 'Used' %}
+              <span class="badge">Used{% if inv.used_by_name %} by {{ inv.used_by_name }}{% endif %}</span>
+            {% elif inv.status == 'Revoked' %}
+              <span class="badge low">Revoked</span>
+            {% else %}
+              <span class="badge">Expired</span>
+            {% endif %}
+          </td>
+          <td data-label="Action">
+            {% if inv.status == 'Active' %}
+              <form method="post" action="{{ url_for('revoke_owner_invite', invite_id=inv.id) }}" class="inline-form" data-confirm="Revoke this owner invite link?">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <button type="submit" class="btn-danger btn-sm">Revoke</button>
+              </form>
+            {% else %}
+              <span class="muted">—</span>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="empty">No owner invites generated yet.</div>
+  {% endif %}
+</div>
+{% endblock %}

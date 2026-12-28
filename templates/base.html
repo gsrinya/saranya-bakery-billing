@@ -792,7 +792,8 @@
       main { padding: 14px 12px 96px; }
       .card { padding: 12px; }
       .totals-box { max-width: none; }
-      .form-grid { grid-template-columns: 1fr; }
+      .form-grid { grid-template-columns: 1fr !important; }
+      .bulk-grid { grid-template-columns: 1fr !important; }
       .btn-touch, .mini-qty { min-height: 44px !important; }
       .mini-qty { width: 82px !important; }
       .mobile-only { display: inline-block; }
@@ -995,8 +996,10 @@
         <a href="{{ url_for('billing') }}" class="{{ 'active' if request.endpoint == 'billing' }}">Billing</a>
         <a href="{{ url_for('bills') }}" class="{{ 'active' if request.endpoint in ('bills', 'view_bill') }}">Bills</a>
         <a href="{{ url_for('admin_orders') }}" class="{{ 'active' if request.endpoint == 'admin_orders' }}">Online{% if new_online_order_count %}<span class="nav-pill" aria-label="{{ new_online_order_count }} new">{{ new_online_order_count }}</span>{% endif %}</a>
+        <a href="{{ url_for('admin_bulk') }}" class="{{ 'active' if request.endpoint == 'admin_bulk' }}">Bulk{% if pending_bulk_count %}<span class="nav-pill" aria-label="{{ pending_bulk_count }} pending">{{ pending_bulk_count }}</span>{% endif %}</a>
         <a href="{{ url_for('customers') }}" class="{{ 'active' if request.endpoint in ('customers', 'customer_detail', 'edit_customer') }}">Customers</a>
         <a href="{{ url_for('products') }}" class="{{ 'active' if request.endpoint in ('products', 'edit_product') }}">Products</a>
+        <a href="{{ url_for('admin_combos') }}" class="{{ 'active' if request.endpoint in ('admin_combos', 'edit_combo') }}">Combos</a>
         <a href="{{ url_for('offers_page') }}" class="{{ 'active' if request.endpoint == 'offers_page' }}">Offers</a>
         <a href="{{ url_for('star_events') }}" class="{{ 'active' if request.endpoint == 'star_events' }}">Star</a>
         <a href="{{ url_for('festivals_page') }}" class="{{ 'active' if request.endpoint == 'festivals_page' }}">Festivals</a>
@@ -1022,6 +1025,7 @@
       </div>
       <nav class="nav-links" aria-label="Customer navigation">
         <a href="{{ url_for('shop') }}" class="{{ 'active' if request.endpoint == 'shop' }}">Shop</a>
+        <a href="{{ url_for('bulk_orders') }}" class="{{ 'active' if request.endpoint == 'bulk_orders' }}">Bulk Orders</a>
         <a href="{{ url_for('cart_view') }}" class="{{ 'active' if request.endpoint in ('cart_view', 'checkout') }}">Cart{% if cart_count %}<span class="nav-pill" aria-label="{{ cart_count }} items">{{ cart_count }}</span>{% endif %}</a>
         <a href="{{ url_for('my_orders') }}" class="{{ 'active' if request.endpoint in ('my_orders', 'my_order_detail') }}">My Orders</a>
         <a href="{{ url_for('customer_account') }}" class="{{ 'active' if request.endpoint == 'customer_account' }}">My Account</a>
@@ -1035,7 +1039,7 @@
       </div>
     </div>
   </header>
-  {% elif request.endpoint in ('shop', 'cart_view') %}
+  {% elif request.endpoint in ('shop', 'cart_view', 'bulk_orders') %}
   <header class="topbar">
     <div class="nav-wrap">
       <div class="brand-group">
@@ -1044,6 +1048,7 @@
       </div>
       <nav class="nav-links" aria-label="Store navigation">
         <a href="{{ url_for('shop') }}" class="{{ 'active' if request.endpoint == 'shop' }}">Shop</a>
+        <a href="{{ url_for('bulk_orders') }}" class="{{ 'active' if request.endpoint == 'bulk_orders' }}">Bulk Orders</a>
         <a href="{{ url_for('cart_view') }}" class="{{ 'active' if request.endpoint == 'cart_view' }}">Cart{% if cart_count %}<span class="nav-pill" aria-label="{{ cart_count }} items">{{ cart_count }}</span>{% endif %}</a>
         <a href="{{ url_for('customer_login') }}">Customer Sign In</a>
         <a href="{{ url_for('customer_register') }}">Create Account</a>

@@ -3,7 +3,10 @@
 {% block body %}
 <div class="page-head">
   <h1>Settings</h1>
-  <a href="{{ url_for('customers') }}" class="btn btn-secondary btn-sm">View customers</a>
+  <div class="actions">
+    <a href="{{ url_for('admin_invites') }}" class="btn btn-sm">Owner invites</a>
+    <a href="{{ url_for('customers') }}" class="btn btn-secondary btn-sm">View customers</a>
+  </div>
 </div>
 
 <!-- 1. Festive Theme & Animations -->
@@ -89,11 +92,22 @@
 
     <div class="form-grid">
       <label class="field">
-        Star (Gold) — min orders
+        Star Membership price (₹)
+        <input type="number" name="star_plan_price" min="0" step="0.01" value="{{ settings.star_plan_price if settings.star_plan_price is not none else 499 }}" required>
+      </label>
+      <label class="field">
+        Star Membership duration (days)
+        <input type="number" name="star_plan_days" min="1" max="1825" step="1" value="{{ settings.star_plan_days if settings.star_plan_days is not none else 365 }}" required>
+      </label>
+    </div>
+
+    <div class="form-grid">
+      <label class="field">
+        Legacy min orders (for Regular comparison)
         <input type="number" name="star_min_orders" min="1" step="1" value="{{ settings.star_min_orders }}" required>
       </label>
       <label class="field">
-        Star (Gold) — min spent (₹)
+        Legacy spend reference (₹)
         <input type="number" name="star_min_spend" min="0" step="0.01" value="{{ settings.star_min_spend }}" required>
       </label>
     </div>
@@ -123,8 +137,8 @@
 <div class="card" style="max-width: 720px;">
   <h2 style="margin-top:0;">Current Rules Summary</h2>
   <ul style="margin:0; padding-left:18px;">
-    <li><span class="badge badge-gold">Gold · Star</span> — <strong>{{ settings.star_min_orders }}+</strong> active orders <strong>OR</strong> <strong>{{ settings.star_min_spend|inr }}+</strong> spent in the last {{ settings.category_window_days }} days.</li>
-    <li style="margin-top:6px;"><span class="badge badge-silver">Silver · Regular</span> — <strong>{{ settings.regular_min_orders }}–{{ settings.star_min_orders - 1 }}</strong> active orders <strong>AND</strong> spent under <strong>{{ settings.star_min_spend|inr }}</strong>.</li>
+    <li><span class="badge badge-gold">Gold · Star</span> — Active <strong>Star Membership subscription</strong> (<strong>{{ (settings.star_plan_price or 499)|inr }}</strong> / <strong>{{ settings.star_plan_days or 365 }} days</strong>). Unlocks Star-only offers and once-a-year exact-birthday offers.</li>
+    <li style="margin-top:6px;"><span class="badge badge-silver">Silver · Regular</span> — <strong>{{ settings.regular_min_orders }}+</strong> active orders in the last {{ settings.category_window_days }} days (without an active Star subscription).</li>
     <li style="margin-top:6px;"><span class="badge badge-bronze">Bronze · Normal</span> — Everyone else.</li>
     <li style="margin-top:6px;"><span class="badge badge-bulk">Bulk order</span> — <strong>{{ settings.bulk_min_items }}+</strong> total items in one bill; fewer items is a <span class="badge badge-regular">Regular order</span>.</li>
   </ul>

@@ -35,7 +35,7 @@
       <strong>Active offers today (applied automatically on save):</strong>
       {% for o in active_offers %}
         <span class="badge {{ 'badge-star-only' if o.star_only else 'badge-offer' }}" style="margin-left:4px;">
-          {{ o.name }}{% if o.star_only %} (Star only){% endif %}
+          {{ o.name }}{% if o.is_birthday %} (Birthday · Star only){% elif o.star_only %} (Star only){% endif %}
         </span>
       {% endfor %}
     </div>
@@ -92,6 +92,60 @@
     </table>
   </div>
   <p id="no-search-match" class="empty" style="display:none; padding:12px;">No matching items found.</p>
+
+  {% if combos %}
+  <div style="margin-top:16px;">
+    <h2 style="margin:0 0 8px; font-size:1.05rem;">Regular Menu Combos</h2>
+    <div class="table-wrap">
+      <table class="responsive bill-items-table">
+        <thead>
+          <tr>
+            <th>Combo</th>
+            <th class="num">Price</th>
+            <th class="num">Avail.</th>
+            <th class="num">Quantity</th>
+            <th class="num">Amount</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for c in combos %}
+          <tr class="bill-row" data-search="{{ (c.name ~ ' ' ~ c.items_summary)|lower }}">
+            <td data-label="Combo" class="full-row bill-item-head">
+              <strong>{{ c.name }}</strong>
+              <span class="badge badge-regular" style="font-size:0.72rem;">{{ c.menu_group_label }}</span>
+              {% if c.saving > 0 %}<span class="badge ok" style="font-size:0.72rem;">Save {{ c.saving|inr }}</span>{% endif %}
+              <div class="muted" style="font-size:0.78rem;">{{ c.items_summary }}</div>
+            </td>
+            <td data-label="Price" class="num bill-item-meta">{{ c.combo_price|inr }} <span class="badge mobile-only {{ 'low' if c.available_combos <= 2 }}">{{ c.available_combos }} avail</span></td>
+            <td data-label="Avail." class="num desktop-only"><span class="badge {{ 'low' if c.available_combos <= 2 }}">{{ c.available_combos }}</span></td>
+            <td data-label="Quantity" class="num bill-item-qty">
+              <div class="stepper">
+                <button type="button" class="step-btn" data-step="-1" aria-label="Decrease {{ c.name }}" {% if c.available_combos == 0 %}disabled{% endif %}>−</button>
+                <input
+                  type="number"
+                  name="c{{ c.id }}"
+                  min="0"
+                  max="{{ c.available_combos }}"
+                  step="1"
+                  value="0"
+                  inputmode="numeric"
+                  data-name="{{ c.name }}"
+                  data-price="{{ c.combo_price }}"
+                  data-line-id="cline-{{ c.id }}"
+                  aria-label="Quantity of {{ c.name }}"
+                  {% if c.available_combos == 0 %}disabled{% endif %}
+                >
+                <button type="button" class="step-btn" data-step="1" aria-label="Increase {{ c.name }}" {% if c.available_combos == 0 %}disabled{% endif %}>+</button>
+              </div>
+            </td>
+            <td data-label="Amount" class="num bill-item-amt" id="cline-{{ c.id }}">₹0.00</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  {% endif %}
 
   <div class="form-grid" style="margin-top: 16px;">
     <label class="field">

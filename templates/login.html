@@ -338,6 +338,11 @@
       <div class="sl-signup {{ 'hidden' if is_owner_tab }}" id="sl-signup-row">
         New customer? <a href="{{ url_for('customer_register', next=next_url) }}">Sign up</a>
       </div>
+      {% if not owner_exists %}
+      <div class="sl-signup {{ 'hidden' if not is_owner_tab }}" id="sl-owner-setup-row">
+        First-time owner? <a href="{{ url_for('setup') }}">Sign up with setup code</a>
+      </div>
+      {% endif %}
     </div>
   </main>
 </div>
@@ -348,6 +353,7 @@
   const cardInput = document.getElementById("sl-card-input");
   const submitBtn = document.getElementById("sl-submit-btn");
   const signupRow = document.getElementById("sl-signup-row");
+  const ownerSetupRow = document.getElementById("sl-owner-setup-row");
   const idInput = document.getElementById("sl-identifier");
   const forgotLink = document.getElementById("sl-forgot-link");
   const pwInput = document.getElementById("sl-password");
@@ -365,6 +371,7 @@
     if (cardInput) cardInput.value = role;
     if (submitBtn) submitBtn.textContent = isCustomer ? "Sign in as Customer" : "Sign in as Owner";
     if (signupRow) signupRow.classList.toggle("hidden", !isCustomer);
+    if (ownerSetupRow) ownerSetupRow.classList.toggle("hidden", isCustomer);
     if (idInput) idInput.placeholder = isCustomer ? "you@example.com" : "Email or username";
     if (forgotLink) {
       forgotLink.href = isCustomer ? forgotLink.dataset.customerUrl : forgotLink.dataset.ownerUrl;

@@ -1,0 +1,206 @@
+{% extends "base.html" %}
+{% block title %}Manage Bulk Orders — {{ bakery_name }}{% endblock %}
+{% block body %}
+<div class="page-head">
+  <h1>Bulk Orders Management</h1>
+  <div class="actions">
+    <a href="{{ url_for('bulk_orders') }}" class="btn btn-secondary btn-sm">Preview Bulk Menu</a>
+    <a href="{{ url_for('admin_orders') }}" class="btn btn-secondary btn-sm">Regular Online Orders</a>
+  </div>
+</div>
+
+<h2>Bulk Order Requests ({{ bulk_requests|length }})</h2>
+<div class="card">
+  {% if bulk_requests %}
+  <div class="table-wrap">
+    <table class="responsive">
+      <thead>
+        <tr>
+          <th>Request #</th>
+          <th>Customer</th>
+          <th>Preferred Date</th>
+          <th>Items</th>
+          <th class="num">Total</th>
+          <th>Approval</th>
+          <th>Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for req in bulk_requests %}
+        <tr class="{{ 'row-voided' if req.approval_status == 'rejected' or req.status == 'voided' }}">
+          <td data-label="Request #">
+            <strong>#{{ req.id }}</strong>
+            <div class="muted" style="font-size:0.78rem;">{{ fulfillment_labels.get(req.fulfillment_type, req.fulfillment_type) }}</div>
+          </td>
+          <td data-label="Customer">
+            <strong>{{ req.customer_name or 'Customer' }}</strong>
+            {% if req.delivery_phone %}<div class="muted" style="font-size:0.8rem;">{{ req.delivery_phone }}</div>{% endif %}
+            {% if req.delivery_address %}<div class="muted" style="font-size:0.78rem;">{{ req.delivery_address }}</div>{% endif %}
+            {% if req.order_notes %}<div style="font-size:0.8rem; margin-top:2px;"><em>Note: {{ req.order_notes }}</em></div>{% endif %}
+          </td>
+          <td data-label="Preferred Date" style="white-space:nowrap;">
+            <strong>{{ req.preferred_date or req.day }}</strong>
+          </td>
+          <td data-label="Items">
+            {% for it in req.line_items %}
+              <div style="font-size:0.85rem;">{{ it.qty }}&times; {{ it.product_name }}{% if it.combo_name %} <span class="muted">({{ it.combo_name }})</span>{% endif %}</div>
+            {% endfor %}
+          </td>
+          <td data-label="Total" class="num">
+            <strong>{{ req.total|inr }}</strong>
+            <div class="muted" style="font-size:0.76rem;">{{ payment_status_labels.get(req.payment_status, req.payment_status) }}</div>
+          </td>
+          <td data-label="Approval">
+            {% if req.approval_status == 'pending' %}
+              <span class="badge badge-st-preparing">Awaiting Approval</span>
+            {% elif req.approval_status == 'approved' %}
+              <span class="badge ok">Accepted</span>
+            {% else %}
+              <span class="badge low">Rejected</span>
+            {% endif %}
+          </td>
+          <td data-label="Actions" class="stack-mobile">
+            {% if req.approval_status == 'pending' and req.status == 'active' %}
+              <div class="actions">
+                <form method="post" action="{{ url_for('accept_bulk_order', bill_id=req.id) }}" style="margin:0;" data-confirm="Accept Bulk Order #{{ req.id }}? Component stock will be deducted and customer payment will unlock.">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                  <button type="submit" class="btn-sm btn-touch">Accept</button>
+                </form>
+                <form method="post" action="{{ url_for('reject_bulk_order', bill_id=req.id) }}" style="margin:0;" data-confirm="Reject Bulk Order #{{ req.id }}? No stock will be deducted.">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                  <input type="hidden" name="reason" value="Unable to fulfill on requested date">
+                  <button type="submit" class="btn-danger btn-sm btn-touch">Reject</button>
+                </form>
+              </div>
+            {% else %}
+              <a href="{{ url_for('view_bill', bill_id=req.id) }}" class="btn btn-secondary btn-sm btn-touch">View / Print</a>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="empty">No bulk order requests yet.</div>
+  {% endif %}
+</div>
+
+<div class="card">
+  <h2 style="margin-top:0;">Add Bulk Menu Option</h2>
+  <p class="muted" style="margin-top:-4px;">Add a single bulk tray (1 product) or a bulk combo (2+ products). These stay completely separate from the regular <code>/shop</code> menu.</p>
+  <form method="post" action="{{ url_for('admin_bulk_add_item') }}" class="form-stack">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <div class="form-grid">
+      <label class="field">
+        Name
+        <input type="text" name="name" maxlength="100" placeholder="e.g. Office Tea Break Box" required>
+      </label>
+      <label class="field">
+        Occasion group
+        <select name="menu_group">
+          {% for gkey, glabel in menu_groups %}
+            <option value="{{ gkey }}" {{ 'selected' if gkey == 'parties' }}>{{ glabel }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label class="field">
+        Price per pack (₹)
+        <input type="number" name="combo_price" min="0.01" step="0.01" placeholder="32.00" required>
+      </label>
+      <label class="field">
+        Minimum qty
+        <input type="number" name="min_qty" min="1" step="1" value="25" required>
+      </label>
+      <label class="field">
+        Notice period (hours)
+        <input type="number" name="notice_hours" min="0" max="720" step="1" value="24" required>
+      </label>
+    </div>
+    <label class="field">
+      Description (optional)
+      <input type="text" name="description" maxlength="300" placeholder="Freshly packed for meetings &amp; events">
+    </label>
+    <div>
+      <strong style="display:block; margin-bottom:6px;">Products per pack (pick 1 for a single bulk item, or 2+ for a bulk combo)</strong>
+      <div class="form-stack" style="gap:8px;">
+        {% for idx in range(4) %}
+        <div class="form-grid" style="grid-template-columns: minmax(0, 1fr) 110px; align-items:end;">
+          <label class="field">
+            Product {{ idx + 1 }}{% if idx >= 1 %} (optional){% endif %}
+            <select name="item_pid" {% if idx == 0 %}required{% endif %}>
+              <option value="">-- Select product --</option>
+              {% for p in products %}
+                <option value="{{ p.id }}">{{ p.name }} (Cost {{ p.cost|inr }}, Price {{ p.price|inr }}, Stock {{ p.stock }})</option>
+              {% endfor %}
+            </select>
+          </label>
+          <label class="field">
+            Qty/pack
+            <input type="number" name="item_qty" min="1" step="1" value="1">
+          </label>
+        </div>
+        {% endfor %}
+      </div>
+    </div>
+    <div>
+      <button type="submit" class="mobile-full">Add bulk option</button>
+    </div>
+  </form>
+</div>
+
+<div class="card">
+  <h2 style="margin-top:0;">Bulk Catalog ({{ bulk_items|length }})</h2>
+  {% if bulk_items %}
+  <div class="table-wrap">
+    <table class="responsive">
+      <thead>
+        <tr>
+          <th>Option</th>
+          <th>Contents</th>
+          <th class="num">Min Qty</th>
+          <th class="num">Notice</th>
+          <th class="num">Cost</th>
+          <th class="num">Pack Price</th>
+          <th>Status</th>
+          <th>Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for b in bulk_items %}
+        <tr class="{{ 'row-voided' if not b.is_active }}">
+          <td data-label="Option" class="full-row">
+            <strong>{{ b.name }}</strong>
+            {% if b.saving > 0 %}<span class="badge ok">Save {{ b.saving|inr }}</span>{% endif %}
+            {% if b.below_cost_warning %}<div class="loss" style="font-size:0.8rem;">&#9888; {{ b.below_cost_warning }}</div>{% endif %}
+          </td>
+          <td data-label="Contents">{{ b.items_summary }}</td>
+          <td data-label="Min Qty" class="num">{{ b.min_qty }}</td>
+          <td data-label="Notice" class="num">{{ b.notice_hours }}h</td>
+          <td data-label="Cost" class="num">{{ b.total_cost|inr }}</td>
+          <td data-label="Pack Price" class="num"><strong>{{ b.combo_price|inr }}</strong></td>
+          <td data-label="Status">
+            {% if b.is_active %}<span class="badge ok">Active</span>{% else %}<span class="badge">Paused</span>{% endif %}
+          </td>
+          <td data-label="Actions">
+            <div class="actions">
+              <form method="post" action="{{ url_for('admin_bulk_toggle_item', combo_id=b.id) }}" style="margin:0;">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <button type="submit" class="btn-secondary btn-sm btn-touch">{{ 'Pause' if b.is_active else 'Enable' }}</button>
+              </form>
+              <form method="post" action="{{ url_for('admin_bulk_delete_item', combo_id=b.id) }}" style="margin:0;" data-confirm="Delete bulk option {{ b.name }}? Existing orders stay unchanged.">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <button type="submit" class="btn-danger btn-sm btn-touch">Delete</button>
+              </form>
+            </div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="empty">No bulk options created yet. Add one above or run <code>python seed.py --with-bulk</code> to load 10 demo options.</div>
+  {% endif %}
+</div>
+{% endblock %}

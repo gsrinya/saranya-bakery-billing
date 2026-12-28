@@ -293,6 +293,17 @@ def seed_demo_customers(db_path: str) -> dict:
             )
             cmap[name] = cur.lastrowid
 
+        # Grant active Annual Star Membership subscriptions to the two Star demo customers
+        sub_end = (today + timedelta(days=364)).isoformat()
+        for star_name in ("Ananya Demo", "Karthik Demo"):
+            con.execute(
+                """INSERT INTO star_subscriptions(
+                       customer_id, plan_name, price, start_date, end_date,
+                       status, payment_method, created_at
+                   ) VALUES(?, 'Annual Star Membership', 499.0, ?, ?, 'active', 'in_store', ?)""",
+                (cmap[star_name], today.isoformat(), sub_end, f"{today.isoformat()}T08:05:00"),
+            )
+
         for cname, days_ago, lines, d_type, d_val, t_pct, suffix in demo_orders:
             bday = (today - timedelta(days=days_ago)).isoformat()
             picked = [(products[n], q) for n, q in lines]
@@ -436,6 +447,92 @@ def seed_demo_festival_specials(db_path: str) -> dict:
     return {"items": added_items, "offers": added_offers}
 
 
+def seed_demo_bulk_menu(db_path: str) -> dict:
+    """Seed 10 demo Bulk Orders menu options (separate from regular /shop menu)."""
+    con = sqlite3.connect(db_path, isolation_level=None, timeout=5.0)
+    con.row_factory = sqlite3.Row
+    con.execute("PRAGMA foreign_keys = ON")
+    con.execute("PRAGMA busy_timeout = 5000")
+    con.execute("PRAGMA journal_mode = WAL")
+    con.executescript(SCHEMA)
+
+    existing_bulk = con.execute("SELECT COUNT(*) FROM combos WHERE menu_scope='bulk'").fetchone()[0]
+    if existing_bulk > 0:
+        con.close()
+        return {"skipped": True, "bulk_options": 0}
+
+    pmap = {
+        r["name"]: r["id"]
+        for r in con.execute("SELECT id, name FROM products").fetchall()
+    }
+    if not pmap:
+        con.close()
+        raise RuntimeError("Seed products first before calling seed_demo_bulk_menu().")
+
+    today_iso = f"{date.today().isoformat()}T09:00:00"
+    # Ensure seeded sample items carry accurate Eggless / Egg labels (never overwrites custom labels)
+    sample_diets = {
+        "Veg Puff": "eggless",
+        "Paneer Roll": "eggless",
+        "Masala Bun": "eggless",
+        "Milk Bread": "eggless",
+        "Honey Cake Slice": "eggless",
+        "Almond Cookies (250g)": "eggless",
+        "Coconut Biscuit Pack": "eggless",
+        "Chocolate Pastry": "egg",
+        "Butter Croissant": "egg",
+        "Pineapple Cake (500g)": "egg",
+    }
+    # (name, description, group, pack_price, min_qty, notice_hours, [(product_name, qty)])
+    bulk_options = [
+        ("Veg Puff Party Tray", "Fresh flaky veg puffs packed in catering trays.", "parties", 18.0, 25, 24, [("Veg Puff", 1)]),
+        ("Masala Bun Snack Pack", "Soft spiced buns ideal for community events.", "other_events", 15.0, 30, 24, [("Masala Bun", 1)]),
+        ("Paneer Roll Box", "Savory paneer rolls packed warm for guests.", "house_parties", 30.0, 20, 24, [("Paneer Roll", 1)]),
+        ("Office Tea Break Combo", "1 Veg Puff + 1 Masala Bun per guest box.", "other_events", 34.0, 20, 24, [("Veg Puff", 1), ("Masala Bun", 1)]),
+        ("Birthday Celebration Combo", "1 Pineapple Cake (500g) + 2 Chocolate Pastries per set.", "parties", 420.0, 5, 48, [("Pineapple Cake (500g)", 1), ("Chocolate Pastry", 2)]),
+        ("House Party Savoury Box", "1 Veg Puff + 1 Paneer Roll + 1 Masala Bun per box.", "house_parties", 65.0, 15, 24, [("Veg Puff", 1), ("Paneer Roll", 1), ("Masala Bun", 1)]),
+        ("Sweet Bites Return Gift Box", "1 Honey Cake Slice + 1 Coconut Biscuit Pack.", "parties", 80.0, 15, 48, [("Honey Cake Slice", 1), ("Coconut Biscuit Pack", 1)]),
+        ("Morning Meeting Croissant Pack", "2 Butter Croissants + 1 Milk Bread per table set.", "other_events", 125.0, 12, 48, [("Butter Croissant", 2), ("Milk Bread", 1)]),
+        ("Premium Cookie Gift Hamper", "1 Almond Cookies (250g) + 1 Coconut Biscuit Pack.", "other_events", 160.0, 10, 48, [("Almond Cookies (250g)", 1), ("Coconut Biscuit Pack", 1)]),
+        ("Grand Event All-in-One Pack", "1 Veg Puff + 1 Paneer Roll + 1 Honey Cake + 1 Almond Cookies.", "parties", 185.0, 10, 72, [("Veg Puff", 1), ("Paneer Roll", 1), ("Honey Cake Slice", 1), ("Almond Cookies (250g)", 1)]),
+    ]
+
+    added = 0
+    con.execute("BEGIN IMMEDIATE")
+    try:
+        for pname, pdiet in sample_diets.items():
+            if pname in pmap:
+                con.execute(
+                    "UPDATE products SET dietary_type=? WHERE id=? AND dietary_type='standard'",
+                    (pdiet, pmap[pname]),
+                )
+        for name, desc, grp, price, min_q, notice_h, comps in bulk_options:
+            if not all(cname in pmap for cname, _ in comps):
+                continue
+            cur = con.execute(
+                """INSERT INTO combos(
+                       name, description, menu_scope, menu_group,
+                       combo_price, min_qty, notice_hours, is_active, created_at
+                   ) VALUES(?, ?, 'bulk', ?, ?, ?, ?, 1, ?)""",
+                (name, desc, grp, price, min_q, notice_h, today_iso),
+            )
+            cid = cur.lastrowid
+            for cname, cqty in comps:
+                con.execute(
+                    "INSERT INTO combo_items(combo_id, product_id, qty) VALUES(?,?,?)",
+                    (cid, pmap[cname], cqty),
+                )
+            added += 1
+        con.execute("COMMIT")
+    except BaseException:
+        con.execute("ROLLBACK")
+        raise
+    finally:
+        con.close()
+
+    return {"skipped": False, "bulk_options": added}
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Seed sample data into Bakery Billing SQLite DB.")
     parser.add_argument("--db", default=os.environ.get("BAKERY_DB", "bakery.db"), help="SQLite DB path")
@@ -448,6 +545,11 @@ def main() -> None:
         "--with-festivals",
         action="store_true",
         help="Also seed the 3 starter festival specials (Sankranti, Eid al-Fitr, Christmas) and sample offers.",
+    )
+    parser.add_argument(
+        "--with-bulk",
+        action="store_true",
+        help="Also seed 10 demo Bulk Orders menu options.",
     )
     args = parser.parse_args()
     result = seed_database(args.db)
@@ -470,6 +572,12 @@ def main() -> None:
     if args.with_festivals:
         fres = seed_demo_festival_specials(args.db)
         print(f"Seeded festival specials in '{args.db}': {fres['items']} items, {fres['offers']} offers.")
+    if args.with_bulk:
+        bres = seed_demo_bulk_menu(args.db)
+        if bres["skipped"]:
+            print(f"Skipped seeding bulk menu in '{args.db}' (already exists).")
+        else:
+            print(f"Seeded bulk menu in '{args.db}': {bres['bulk_options']} bulk options.")
 
 
 if __name__ == "__main__":

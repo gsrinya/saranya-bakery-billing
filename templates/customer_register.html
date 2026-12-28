@@ -21,6 +21,26 @@
       Phone number (optional)
       <input type="tel" name="phone" value="{{ form.phone }}" autocomplete="tel" placeholder="10-digit mobile number">
     </label>
+    <div class="form-grid">
+      <label class="field">
+        Birth day (optional)
+        <select name="birth_day">
+          <option value="">-- Day --</option>
+          {% for d in range(1, 32) %}
+            <option value="{{ d }}" {{ 'selected' if form.birth_day|string == d|string }}>{{ d }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label class="field">
+        Birth month (no year stored)
+        <select name="birth_month">
+          <option value="">-- Month --</option>
+          {% for mnum, mname in month_names %}
+            <option value="{{ mnum }}" {{ 'selected' if form.birth_month|string == mnum|string }}>{{ mname }}</option>
+          {% endfor %}
+        </select>
+      </label>
+    </div>
     <label class="field">
       Password (at least 6 characters)
       <input type="password" name="password" minlength="6" required autocomplete="new-password">

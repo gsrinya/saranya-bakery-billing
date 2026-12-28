@@ -18,6 +18,26 @@
       Phone number (optional)
       <input type="text" name="phone" inputmode="tel" value="{{ customer.phone or '' }}" placeholder="e.g. 9876543210">
     </label>
+    <div class="form-grid">
+      <label class="field">
+        Birth day (optional)
+        <select name="birth_day">
+          <option value="">-- Day --</option>
+          {% for d in range(1, 32) %}
+            <option value="{{ d }}" {{ 'selected' if customer.birth_day|string == d|string }}>{{ d }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label class="field">
+        Birth month (no year stored)
+        <select name="birth_month">
+          <option value="">-- Month --</option>
+          {% for mnum, mname in month_names %}
+            <option value="{{ mnum }}" {{ 'selected' if customer.birth_month|string == mnum|string }}>{{ mname }}</option>
+          {% endfor %}
+        </select>
+      </label>
+    </div>
     <div class="actions">
       <button type="submit">Save changes</button>
       <a href="{{ url_for('customer_detail', cid=customer.id) }}" class="btn btn-secondary">Cancel</a>

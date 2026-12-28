@@ -9,6 +9,19 @@
 <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; align-items:start;">
   <div class="card">
     <h2 style="margin-top:0;">Order Summary</h2>
+    {% for c in cart_summary.combo_entries %}
+      <div style="display:flex; justify-content:space-between; padding:6px 0; border-bottom:1px dashed #e4e9ee;">
+        <div>
+          <strong>{{ c.name }}</strong> × {{ c.qty }}
+          <span class="badge badge-regular" style="font-size:0.7rem;">Combo</span>
+          <div class="muted" style="font-size:0.78rem;">{{ c.items_summary }}</div>
+          {% if c.line_saving > 0 %}
+            <div class="gain" style="font-size:0.78rem;">Combo saving (−{{ c.line_saving | inr }})</div>
+          {% endif %}
+        </div>
+        <div class="num">{{ c.line_total | inr }}</div>
+      </div>
+    {% endfor %}
     {% for line in cart_summary.lines %}
       <div style="display:flex; justify-content:space-between; padding:6px 0; border-bottom:1px dashed #e4e9ee;">
         <div>
