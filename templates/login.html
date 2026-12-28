@@ -338,11 +338,13 @@
       <div class="sl-signup {{ 'hidden' if is_owner_tab }}" id="sl-signup-row">
         New customer? <a href="{{ url_for('customer_register', next=next_url) }}">Sign up</a>
       </div>
-      {% if not owner_exists %}
       <div class="sl-signup {{ 'hidden' if not is_owner_tab }}" id="sl-owner-setup-row">
-        First-time owner? <a href="{{ url_for('setup') }}">Sign up with setup code</a>
+        {% if not owner_exists %}
+          First-time owner? <a href="{{ url_for('setup') }}">Sign up with setup code</a>
+        {% else %}
+          New owner? <a href="{{ url_for('owner_signup') }}">Sign up with setup code</a>
+        {% endif %}
       </div>
-      {% endif %}
     </div>
   </main>
 </div>

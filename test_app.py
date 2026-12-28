@@ -2589,16 +2589,61 @@ def test_part1_owner_setup_code_and_one_time_invites(tmp_path):
     assert ok_setup.status_code == 200
     assert b"Owner account created" in ok_setup.data
 
-    # After first owner exists -> public owner sign-up is hidden on /login AND POST /setup is 403!
+    # After first owner exists -> public /setup is closed (403) and Owner tab shows secret-code /owner/signup
     anon = app.test_client()
     login_after = anon.get("/login").data.decode("utf-8")
     assert "First-time owner?" not in login_after
+    assert "New owner?" in login_after
+    assert "/owner/signup" in login_after
     assert anon.post(
         "/setup",
         data={
             "csrf_token": get_csrf(anon, "/login"),
             "setup_code": "BAKERY-INIT-2026",
             "username": "secondtry",
+            "password": "password123",
+            "confirm_password": "password123",
+        },
+    ).status_code == 403
+
+    # /owner/signup with WRONG code fails (403)
+    bad_os = anon.post(
+        "/owner/signup",
+        data={
+            "csrf_token": get_csrf(anon, "/owner/signup"),
+            "setup_code": "WRONG-CODE",
+            "username": "coowner1",
+            "password": "password123",
+            "confirm_password": "password123",
+        },
+    )
+    assert bad_os.status_code == 403
+    assert b"Invalid secret setup code" in bad_os.data
+
+    # /owner/signup with CORRECT code creates additional owner with hashed password
+    ok_os = anon.post(
+        "/owner/signup",
+        data={
+            "csrf_token": get_csrf(anon, "/owner/signup"),
+            "setup_code": "BAKERY-INIT-2026",
+            "username": "coowner1",
+            "email": "coowner1@example.com",
+            "password": "coownerpassword",
+            "confirm_password": "coownerpassword",
+        },
+        follow_redirects=True,
+    )
+    assert ok_os.status_code == 200
+    assert b"Owner account created for coowner1" in ok_os.data
+    assert anon.get("/reports").status_code == 200
+
+    # /owner/signup is LOCKED (403) when OWNER_SETUP_CODE is unset
+    assert lc.post(
+        "/owner/signup",
+        data={
+            "csrf_token": get_csrf(lc, "/owner/signup"),
+            "setup_code": "anything",
+            "username": "unauth",
             "password": "password123",
             "confirm_password": "password123",
         },

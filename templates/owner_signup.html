@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% from "_brand_logo.html" import saranya_wordmark %}
+{% block title %}Owner Sign Up — {{ bakery_name }}{% endblock %}
+{% block body %}
+<div class="card auth-card">
+  <h1 style="margin-bottom:4px;">{{ saranya_wordmark('light', show_bakery=true, size_class='auth-wm') }}</h1>
+  <div class="receipt-caption" style="margin-bottom:10px;">Create New Owner Account</div>
+  <p class="muted">Authorized staff can create a new owner account using the bakery's secret setup code.</p>
+  {% if setup_locked %}
+    <div class="flash error" role="alert">
+      Owner sign-up is locked because <code>OWNER_SETUP_CODE</code> is not configured on this server. Set that environment variable to enable secret-code sign-up, or ask an existing owner for a one-time invite link.
+    </div>
+  {% endif %}
+  <form method="post" class="form-stack">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label class="field">
+      Secret setup code
+      <input type="password" name="setup_code" required autocomplete="off" placeholder="Enter OWNER_SETUP_CODE" autofocus {% if setup_locked %}disabled{% endif %}>
+    </label>
+    <label class="field">
+      Username
+      <input type="text" name="username" value="{{ username or '' }}" minlength="3" required autocomplete="username" {% if setup_locked %}disabled{% endif %}>
+    </label>
+    <label class="field">
+      Recovery email (optional, for password reset)
+      <input type="email" name="email" value="{{ email or '' }}" autocomplete="email" placeholder="owner@example.com" {% if setup_locked %}disabled{% endif %}>
+    </label>
+    <label class="field">
+      Password (at least 6 characters)
+      <input type="password" name="password" minlength="6" required autocomplete="new-password" {% if setup_locked %}disabled{% endif %}>
+    </label>
+    <label class="field">
+      Confirm password
+      <input type="password" name="confirm_password" minlength="6" required autocomplete="new-password" {% if setup_locked %}disabled{% endif %}>
+    </label>
+    <button type="submit" class="mobile-full" {% if setup_locked %}disabled{% endif %}>Create owner account</button>
+  </form>
+  <div class="auth-links">
+    <a href="{{ url_for('login', card='owner') }}">&larr; Back to Owner sign in</a>
+  </div>
+</div>
+{% endblock %}

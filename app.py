@@ -604,6 +604,7 @@ AUTH_LOOP_PREFIXES = (
     "/customer/register",
     "/logout",
     "/setup",
+    "/owner/signup",
     "/owner/invite",
     "/forgot-password",
     "/customer/forgot-password",
@@ -2013,6 +2014,107 @@ def create_app() -> Flask:
             username=username,
             email=email_raw,
             require_code=require_code,
+            setup_locked=setup_locked,
+        )
+
+    @application.route("/owner/signup", methods=["GET", "POST"])
+    def owner_signup():
+        """Create an additional owner account strictly protected by OWNER_SETUP_CODE."""
+        con = get_db()
+        expected_code = (application.config.get("OWNER_SETUP_CODE") or "").strip()
+        setup_locked = not expected_code
+        username = ""
+        email_raw = ""
+
+        if request.method == "POST":
+            username = request.form.get("username", "").strip()
+            email_raw = request.form.get("email", "").strip()
+            if setup_locked:
+                flash(
+                    "Owner sign-up is locked until OWNER_SETUP_CODE is configured on the server.",
+                    "error",
+                )
+                return render_template(
+                    "owner_signup.html",
+                    username=username,
+                    email=email_raw,
+                    setup_locked=True,
+                ), 403
+
+            allowed, recent, key = check_rate_limit("owner_signup", "code")
+            if not allowed:
+                flash(
+                    "Too many failed setup-code attempts. Please wait a few minutes and try again.",
+                    "error",
+                )
+                return render_template(
+                    "owner_signup.html",
+                    username=username,
+                    email=email_raw,
+                    setup_locked=False,
+                ), 429
+
+            submitted_code = (request.form.get("setup_code") or "").strip()
+            if not submitted_code or not hmac.compare_digest(expected_code, submitted_code):
+                remaining = record_failed_attempt(key, recent)
+                if remaining > 0:
+                    flash(
+                        f"Invalid secret setup code. ({remaining} attempt{'s' if remaining != 1 else ''} left.)",
+                        "error",
+                    )
+                else:
+                    flash(
+                        "Too many failed setup-code attempts. Please wait a few minutes and try again.",
+                        "error",
+                    )
+                return render_template(
+                    "owner_signup.html",
+                    username=username,
+                    email=email_raw,
+                    setup_locked=False,
+                ), 403
+
+            email_val, email_ok = parse_email(email_raw)
+            password = request.form.get("password", "")
+            confirm = request.form.get("confirm_password", "")
+
+            if not username or len(username) < 3:
+                flash("Username must be at least 3 characters.", "error")
+            elif not email_ok:
+                flash("Please enter a valid email address (or leave it blank).", "error")
+            elif len(password) < 6:
+                flash("Password must be at least 6 characters.", "error")
+            elif password != confirm:
+                flash("Passwords do not match.", "error")
+            else:
+                try:
+                    with transaction(con):
+                        cur = con.execute(
+                            "INSERT INTO users(username, password_hash, role, email, created_at) "
+                            "VALUES(?, ?, 'owner', ?, ?)",
+                            (
+                                username,
+                                generate_password_hash(password),
+                                email_val,
+                                datetime.now().isoformat(timespec="seconds"),
+                            ),
+                        )
+                except sqlite3.IntegrityError:
+                    flash("That username or email is already taken.", "error")
+                else:
+                    application.config["LOGIN_ATTEMPTS"].pop(key, None)
+                    row = con.execute(
+                        "SELECT id, username, role, email, customer_id FROM users WHERE id=?",
+                        (cur.lastrowid,),
+                    ).fetchone()
+                    set_user_session(row)
+                    flash(f"Owner account created for {username}. Welcome!", "success")
+                    return redirect(url_for("billing"))
+
+        return render_template(
+            "owner_signup.html",
+            username=username,
+            email=email_raw,
             setup_locked=setup_locked,
         )
 
