@@ -13,7 +13,7 @@ from app import (
     parse_non_negative_decimal,
     parse_phone,
 )
-from seed import seed_database, seed_demo_customers
+from seed import seed_database, seed_sample_customers
 from festivals import is_solemn_day, resolve_active_theme
 from offers_engine import check_offer_below_cost, compute_auto_offers
 
@@ -79,7 +79,7 @@ def test_setup_login_password_hashing_and_csrf(client):
     c, app = client
 
     # Unauthenticated visit redirects to setup when no user exists
-    r = c.get("/")
+    r = c.get("/billing")
     assert r.status_code == 302
     assert "/setup" in r.headers["Location"]
 
@@ -129,8 +129,8 @@ def test_setup_login_password_hashing_and_csrf(client):
     assert c.post("/logout").status_code == 400
 
     # Proper logout then login checks
-    post_with_csrf(c, "/logout", {}, page="/")
-    assert "/login" in c.get("/").headers["Location"]
+    post_with_csrf(c, "/logout", {}, page="/billing")
+    assert "/login" in c.get("/billing").headers["Location"]
 
     # Bad password rejected
     r = post_with_csrf(
@@ -151,7 +151,7 @@ def test_setup_login_password_hashing_and_csrf(client):
         follow_redirects=False,
     )
     assert r.status_code == 302
-    assert r.headers["Location"] == "/"
+    assert r.headers["Location"] == "/billing"
 
 
 def test_percent_discount_tax_waste_and_profit(auth_client):
@@ -171,14 +171,14 @@ def test_percent_discount_tax_waste_and_profit(auth_client):
     # Subtotal = 80, Discount = 8, Taxable = 72, Tax = 3.60, Total = 75.60
     r = post_with_csrf(
         c,
-        "/",
+        "/billing",
         {
             f"q{pid}": "4",
             "discount_type": "percent",
             "discount_value": "10",
             "tax_percent": "5",
         },
-        page="/",
+        page="/billing",
         follow_redirects=True,
     )
     assert r.status_code == 200
@@ -195,7 +195,7 @@ def test_percent_discount_tax_waste_and_profit(auth_client):
     assert b"Recorded 2 wasted Puff" in r.data
 
     # Trying to sell more than remaining stock (4) is blocked
-    r = post_with_csrf(c, "/", {f"q{pid}": "5"}, page="/", follow_redirects=True)
+    r = post_with_csrf(c, "/billing", {f"q{pid}": "5"}, page="/billing", follow_redirects=True)
     assert b"cannot sell 5" in r.data
 
     # Check stock is still 4
@@ -248,9 +248,9 @@ def test_product_edit_and_delete_preserve_old_bills_and_reports(auth_client):
     # Create bill #1 with original price 20 and cost 10
     post_with_csrf(
         c,
-        "/",
+        "/billing",
         {f"q{pid}": "2", "discount_type": "flat", "discount_value": "5", "tax_percent": "5"},
-        page="/",
+        page="/billing",
         follow_redirects=True,
     )
     # Subtotal = 40, Discount = 5, Taxable = 35, Tax = 1.75, Total = 36.75, Cost = 20, Profit = 15
@@ -315,44 +315,44 @@ def test_reject_negative_and_invalid_values(auth_client):
     con.close()
 
     # Negative qty, non-integer qty, oversell, empty bill
-    assert b"whole number" in post_with_csrf(c, "/", {f"q{pid}": "-1"}, page="/", follow_redirects=True).data
-    assert b"whole number" in post_with_csrf(c, "/", {f"q{pid}": "1.5"}, page="/", follow_redirects=True).data
-    assert b"cannot sell 99" in post_with_csrf(c, "/", {f"q{pid}": "99"}, page="/", follow_redirects=True).data
-    assert b"at least one item" in post_with_csrf(c, "/", {f"q{pid}": "0"}, page="/", follow_redirects=True).data
+    assert b"whole number" in post_with_csrf(c, "/billing", {f"q{pid}": "-1"}, page="/billing", follow_redirects=True).data
+    assert b"whole number" in post_with_csrf(c, "/billing", {f"q{pid}": "1.5"}, page="/billing", follow_redirects=True).data
+    assert b"cannot sell 99" in post_with_csrf(c, "/billing", {f"q{pid}": "99"}, page="/billing", follow_redirects=True).data
+    assert b"at least one item" in post_with_csrf(c, "/billing", {f"q{pid}": "0"}, page="/billing", follow_redirects=True).data
 
     # Invalid discount and tax
     r = post_with_csrf(
         c,
-        "/",
+        "/billing",
         {f"q{pid}": "1", "discount_type": "percent", "discount_value": "120", "tax_percent": "0"},
-        page="/",
+        page="/billing",
         follow_redirects=True,
     )
     assert b"between 0% and 100%" in r.data
 
     r = post_with_csrf(
         c,
-        "/",
+        "/billing",
         {f"q{pid}": "1", "discount_type": "flat", "discount_value": "50", "tax_percent": "0"},
-        page="/",
+        page="/billing",
         follow_redirects=True,
     )
     assert b"cannot exceed the subtotal" in r.data
 
     r = post_with_csrf(
         c,
-        "/",
+        "/billing",
         {f"q{pid}": "1", "discount_type": "percent", "discount_value": "-5", "tax_percent": "0"},
-        page="/",
+        page="/billing",
         follow_redirects=True,
     )
     assert b"0 or more" in r.data
 
     r = post_with_csrf(
         c,
-        "/",
+        "/billing",
         {f"q{pid}": "1", "discount_type": "percent", "discount_value": "0", "tax_percent": "105"},
-        page="/",
+        page="/billing",
         follow_redirects=True,
     )
     assert b"between 0 and 100" in r.data
@@ -432,7 +432,7 @@ def test_idempotency_prevents_duplicate_bill(auth_client):
     pid = con.execute("SELECT id FROM products WHERE name='Puff'").fetchone()[0]
     con.close()
 
-    page = c.get("/")
+    page = c.get("/billing")
     csrf = re.search(rb'name="csrf_token"\s+value="([^"]+)"', page.data).group(1).decode()
     idem = re.search(rb'name="idempotency_key"\s+value="([^"]+)"', page.data).group(1).decode()
 
@@ -444,8 +444,8 @@ def test_idempotency_prevents_duplicate_bill(auth_client):
         "discount_value": "0",
         "tax_percent": "5",
     }
-    r1 = c.post("/", data=payload, follow_redirects=True)
-    r2 = c.post("/", data=payload, follow_redirects=True)
+    r1 = c.post("/billing", data=payload, follow_redirects=True)
+    r2 = c.post("/billing", data=payload, follow_redirects=True)
     assert b"Bill #1 saved" in r1.data
     assert b"Bill #1 was already saved" in r2.data
 
@@ -527,7 +527,7 @@ def test_login_rate_limiting_and_change_password(auth_client):
     )
     assert b"Password updated successfully" in r.data
 
-    post_with_csrf(c, "/logout", {}, page="/")
+    post_with_csrf(c, "/logout", {}, page="/billing")
 
     # Trigger lockout after 5 wrong attempts
     for _ in range(5):
@@ -554,7 +554,7 @@ def test_void_bill_restores_stock_and_excludes_from_reports(auth_client):
     con.close()
 
     post_with_csrf(
-        c, "/", {f"q{pid}": "4", "discount_type": "percent", "discount_value": "0", "tax_percent": "5"}, page="/"
+        c, "/billing", {f"q{pid}": "4", "discount_type": "percent", "discount_value": "0", "tax_percent": "5"}, page="/billing"
     )
     # Void bill #1
     r = post_with_csrf(
@@ -612,7 +612,7 @@ def test_restock_undo_waste_and_below_cost_warning(auth_client):
 
 def test_branding_csp_and_empty_billing_page(auth_client):
     c, _app = auth_client
-    r = c.get("/")
+    r = c.get("/billing")
     assert r.status_code == 200
     html = r.data.decode("utf-8")
     assert "SARANYA BAKERY" in html
@@ -699,7 +699,7 @@ def test_customer_details_require_login(auth_client):
     post_with_csrf(
         c, "/customers", {"name": "Private Person", "phone": "9000001234"}, page="/customers"
     )
-    post_with_csrf(c, "/logout", {}, page="/")
+    post_with_csrf(c, "/logout", {}, page="/billing")
 
     for path in ("/customers", "/customers/1", "/customers/1/edit", "/settings", "/bills", "/reports"):
         resp = c.get(path, follow_redirects=False)
@@ -804,50 +804,50 @@ def test_90_day_window_void_exclusion_and_dynamic_settings(auth_client):
 def test_customer_crud_snapshots_and_walkin_default(auth_client):
     c, app = auth_client
     post_with_csrf(c, "/products", {"name": "Puff", "cost": "10", "price": "20", "stock": "50"})
-    post_with_csrf(c, "/customers", {"name": "Amit Demo", "phone": "+91 98765-43210"}, page="/customers")
+    post_with_csrf(c, "/customers", {"name": "Amit Patel", "phone": "+91 98765-43210"}, page="/customers")
 
     con = sqlite3.connect(app.config["DB"])
     pid = con.execute("SELECT id FROM products WHERE name='Puff'").fetchone()[0]
-    cid = con.execute("SELECT id FROM customers WHERE name='Amit Demo'").fetchone()[0]
+    cid = con.execute("SELECT id FROM customers WHERE name='Amit Patel'").fetchone()[0]
     phone = con.execute("SELECT phone FROM customers WHERE id=?", (cid,)).fetchone()[0]
     con.close()
     assert phone == "9876543210"
 
     # Bill #1 with default (Walk-in customer)
-    post_with_csrf(c, "/", {f"q{pid}": "2", "customer_id": ""}, page="/")
+    post_with_csrf(c, "/billing", {f"q{pid}": "2", "customer_id": ""}, page="/billing")
     assert "Walk-in customer" in c.get("/bills/1").data.decode("utf-8")
 
-    # Bill #2 assigned to Amit Demo
-    post_with_csrf(c, "/", {f"q{pid}": "3", "customer_id": str(cid)}, page="/")
-    assert "Amit Demo" in c.get("/bills/2").data.decode("utf-8")
+    # Bill #2 assigned to Amit Patel
+    post_with_csrf(c, "/billing", {f"q{pid}": "3", "customer_id": str(cid)}, page="/billing")
+    assert "Amit Patel" in c.get("/bills/2").data.decode("utf-8")
 
-    # Rename & delete customer -> old Bill #2 receipt keeps snapshot name 'Amit Demo'
+    # Rename & delete customer -> old Bill #2 receipt keeps snapshot name 'Amit Patel'
     post_with_csrf(
         c, f"/customers/{cid}/edit", {"name": "Amit Updated", "phone": "9876543210"}, page=f"/customers/{cid}/edit"
     )
     post_with_csrf(c, f"/customers/{cid}/delete", {}, page="/customers", follow_redirects=True)
     b2_html = c.get("/bills/2").data.decode("utf-8")
     receipt_part = b2_html.split('<article class="card receipt">', 1)[1].split("</article>", 1)[0]
-    assert "Amit Demo" in receipt_part
+    assert "Amit Patel" in receipt_part
     assert "Amit Updated" not in receipt_part
 
 
 def test_bulk_orders_and_combined_filters(auth_client):
     c, app = auth_client
     post_with_csrf(c, "/products", {"name": "Bun", "cost": "5", "price": "10", "stock": "200"})
-    post_with_csrf(c, "/customers", {"name": "Kiran Demo", "phone": "9000000022"}, page="/customers")
+    post_with_csrf(c, "/customers", {"name": "Kiran Rao", "phone": "9000000022"}, page="/customers")
 
     con = sqlite3.connect(app.config["DB"])
     pid = con.execute("SELECT id FROM products WHERE name='Bun'").fetchone()[0]
-    cid = con.execute("SELECT id FROM customers WHERE name='Kiran Demo'").fetchone()[0]
+    cid = con.execute("SELECT id FROM customers WHERE name='Kiran Rao'").fetchone()[0]
     con.close()
 
     # Bill #1: 24 items -> Regular (default bulk limit is 25)
-    post_with_csrf(c, "/", {f"q{pid}": "24", "customer_id": str(cid)}, page="/")
+    post_with_csrf(c, "/billing", {f"q{pid}": "24", "customer_id": str(cid)}, page="/billing")
     # Bill #2: 25 items -> Bulk
-    post_with_csrf(c, "/", {f"q{pid}": "25", "customer_id": str(cid)}, page="/")
+    post_with_csrf(c, "/billing", {f"q{pid}": "25", "customer_id": str(cid)}, page="/billing")
     # Bill #3: Walk-in 30 items -> Bulk
-    post_with_csrf(c, "/", {f"q{pid}": "30", "customer_id": ""}, page="/")
+    post_with_csrf(c, "/billing", {f"q{pid}": "30", "customer_id": ""}, page="/billing")
 
     assert "Regular order (24 items)" in c.get("/bills/1").data.decode("utf-8")
     assert "Bulk order (25 items)" in c.get("/bills/2").data.decode("utf-8")
@@ -978,14 +978,14 @@ def test_migration_turns_old_bills_into_walkin_orders(tmp_path):
     assert "Walk-in customer" in bill_html
 
 
-def test_seed_demo_customers_creates_all_tiers_and_bulk(tmp_path):
-    db_path = str(tmp_path / "full_demo.db")
+def test_seed_sample_customers_creates_all_tiers_and_bulk(tmp_path):
+    db_path = str(tmp_path / "full_sample.db")
     seed_database(db_path)
-    res = seed_demo_customers(db_path)
+    res = seed_sample_customers(db_path)
     assert res["skipped"] is False
     assert res["customers"] == 5
     # Idempotent second call
-    assert seed_demo_customers(db_path)["skipped"] is True
+    assert seed_sample_customers(db_path)["skipped"] is True
 
     app = create_app()
     app.config["TESTING"] = True
@@ -1000,18 +1000,19 @@ def test_seed_demo_customers_creates_all_tiers_and_bulk(tmp_path):
     assert "Gold · Star" in cust_html
     assert "Silver · Regular" in cust_html
     assert "Bronze · Normal" in cust_html
-    assert "Ananya Demo" in cust_html
-    assert "Karthik Demo" in cust_html
-    assert "Meera Demo" in cust_html
-    assert "Rohan Demo" in cust_html
-    assert "Divya Demo" in cust_html
+    assert "Ananya" in cust_html
+    assert "Karthik" in cust_html
+    assert "Meera" in cust_html
+    assert "Rohan" in cust_html
+    assert "Divya" in cust_html
+    assert "Demo" not in cust_html
 
 
 def test_sankranti_theme_auto_dates_preview_off_and_animations(auth_client):
     c, app = auth_client
 
     # Default on non-festival day (2026-12-27) -> normal design
-    normal_html = c.get("/").data.decode("utf-8")
+    normal_html = c.get("/billing").data.decode("utf-8")
     assert "theme-sankranti" not in normal_html
     assert "fest-banner" not in normal_html
 
@@ -1055,9 +1056,9 @@ def test_sankranti_theme_auto_dates_preview_off_and_animations(auth_client):
     con.close()
     bill_resp = post_with_csrf(
         c,
-        "/",
+        "/billing",
         {f"q{pid}": "4", "discount_type": "percent", "discount_value": "10", "tax_percent": "5"},
-        page="/",
+        page="/billing",
         follow_redirects=True,
     )
     bill_html = bill_resp.data.decode("utf-8")
@@ -1076,7 +1077,7 @@ def test_sankranti_theme_auto_dates_preview_off_and_animations(auth_client):
         page="/settings",
         follow_redirects=True,
     )
-    no_anim_html = c.get("/").data.decode("utf-8")
+    no_anim_html = c.get("/billing").data.decode("utf-8")
     assert "theme-sankranti" in no_anim_html
     assert "fest-opened-sankranti" not in no_anim_html
 
@@ -1227,7 +1228,7 @@ def test_offer_dates_stacking_below_cost_and_profit(auth_client):
     # Save a bill for 2x Sweet Pongal (subtotal ₹100, offer ₹15 -> net ₹85, GST 5% = ₹4.25, total ₹89.25)
     # Cost = ₹50 -> Profit = 85 - 50 = ₹35.00
     r = post_with_csrf(
-        c, "/", {f"q{prod['id']}": "2", "tax_percent": "5"}, page="/", follow_redirects=True
+        c, "/billing", {f"q{prod['id']}": "2", "tax_percent": "5"}, page="/billing", follow_redirects=True
     )
     bill_html = r.data.decode("utf-8")
     assert "Better Flat 15" in bill_html
@@ -1292,23 +1293,23 @@ def test_star_only_offer_enforced_server_side(auth_client):
     # Forged star-only offer request for non-Star customer MUST be rejected
     bad = post_with_csrf(
         c,
-        "/",
+        "/billing",
         {f"q{pid}": "1", "customer_id": str(norm_id), "require_star_offer_id": str(oid)},
-        page="/",
+        page="/billing",
         follow_redirects=True,
     )
     assert b"only for Star (Gold) subscribers" in bad.data
 
     # Normal customer buying without flag does NOT get the Star offer (pays full ₹160.00)
     r_norm = post_with_csrf(
-        c, "/", {f"q{pid}": "1", "customer_id": str(norm_id)}, page="/", follow_redirects=True
+        c, "/billing", {f"q{pid}": "1", "customer_id": str(norm_id)}, page="/billing", follow_redirects=True
     )
     assert "₹160.00" in r_norm.data.decode("utf-8")
     assert "Star Eid Special" not in r_norm.data.decode("utf-8")
 
     # Star customer DOES get the Star offer automatically (pays ₹120.00)
     r_star = post_with_csrf(
-        c, "/", {f"q{pid}": "1", "customer_id": str(star_id)}, page="/", follow_redirects=True
+        c, "/billing", {f"q{pid}": "1", "customer_id": str(star_id)}, page="/billing", follow_redirects=True
     )
     star_html = r_star.data.decode("utf-8")
     assert "Star Eid Special" in star_html
@@ -1354,8 +1355,8 @@ def test_stage1_customer_auth_rbac_and_isolation(auth_client):
     # Guest cannot access customer account or owner routes
     assert guest.get("/customer/account").status_code == 302
     assert "/login" in guest.get("/customer/account").headers["Location"]
-    assert guest.get("/").status_code == 302
-    assert "/login" in guest.get("/").headers["Location"]
+    assert guest.get("/billing").status_code == 302
+    assert "/login" in guest.get("/billing").headers["Location"]
 
     # Customer registration rejects phone already stored in bakery (no history takeover)
     cust_a = app.test_client()
@@ -1463,7 +1464,7 @@ def test_stage1_customer_auth_rbac_and_isolation(auth_client):
 
     # Strict server-side RBAC: Customer A gets 403 on ALL owner routes (GET & POST)
     owner_get_routes = [
-        "/",
+        "/billing",
         "/bills",
         f"/bills/{alice_bill_id}",
         f"/bills/{bob_bill_id}",
@@ -1499,7 +1500,7 @@ def test_stage1_customer_auth_rbac_and_isolation(auth_client):
     # Owner visiting customer-only /customer/account is redirected gently to owner panel (/)
     own_acc = owner_c.get("/customer/account")
     assert own_acc.status_code == 302
-    assert own_acc.headers["Location"] == "/"
+    assert own_acc.headers["Location"] == "/billing"
 
     # Server decides role from DB account regardless of WHICH card was clicked!
     anon_c = app.test_client()
@@ -1530,7 +1531,7 @@ def test_stage1_customer_auth_rbac_and_isolation(auth_client):
         follow_redirects=False,
     )
     assert as_owner_via_cust_card.status_code == 302
-    assert as_owner_via_cust_card.headers["Location"] == "/"
+    assert as_owner_via_cust_card.headers["Location"] == "/billing"
 
     # Customer login rate limiting (5 fails -> 429 on 6th)
     rl_client = app.test_client()
@@ -1707,7 +1708,7 @@ def test_stage2_admin_orders_transitions_cancel_and_payment_guards(auth_client):
     pid = con.execute("SELECT id FROM products WHERE name='Plum Slice'").fetchone()[0]
     cid = con.execute("SELECT id FROM customers WHERE name='Devika Online'").fetchone()[0]
     con.close()
-    post_with_csrf(owner_c, "/", {f"q{pid}": "1"}, page="/", follow_redirects=True)
+    post_with_csrf(owner_c, "/billing", {f"q{pid}": "1"}, page="/billing", follow_redirects=True)
 
     # Insert 3 simulated online orders (stock decremented to match: 10 - 1 in-store - 2 - 2 - 1 = 4)
     con = sqlite3.connect(app.config["DB"])
@@ -2402,7 +2403,7 @@ def test_unified_login_flow_visitor_customer_owner_and_redirects(auth_client):
     assert 'id="sl-pw-toggle"' in login_html
     # Guest /shop, owner /, and customer /shop all render Version C logo
     assert 'data-brand-logo="version-c"' in visitor.get("/shop").data.decode("utf-8")
-    assert 'data-brand-logo="version-c"' in owner_c.get("/").data.decode("utf-8")
+    assert 'data-brand-logo="version-c"' in owner_c.get("/billing").data.decode("utf-8")
     assert 'data-brand-logo="version-c"' in visitor.get("/customer/login").data.decode("utf-8")
 
     # Register a customer and bump them to Silver (4 active orders)
@@ -2433,7 +2434,7 @@ def test_unified_login_flow_visitor_customer_owner_and_redirects(auth_client):
     con.close()
 
     # 1) VISITOR opening protected pages directly -> NEVER 403, redirected to /login?next=...
-    for protected in ("/", "/reports", "/products", "/customers", "/admin/orders", "/settings", "/my-orders", "/checkout"):
+    for protected in ("/billing", "/reports", "/products", "/customers", "/admin/orders", "/settings", "/my-orders", "/checkout"):
         v = app.test_client()
         r = v.get(protected)
         assert r.status_code == 302, f"Visitor got {r.status_code} on {protected}"
@@ -2841,7 +2842,7 @@ def test_part2_star_subscription_birthday_offers_and_offer_crud(auth_client):
 
     # Non-Star customer on EXACT birthday does NOT get the birthday offer (pays full ₹100.00)
     r_non_star = post_with_csrf(
-        owner_c, "/", {f"q{pid}": "1", "customer_id": str(cid_a)}, page="/", follow_redirects=True
+        owner_c, "/billing", {f"q{pid}": "1", "customer_id": str(cid_a)}, page="/billing", follow_redirects=True
     )
     assert "₹100.00" in r_non_star.data.decode("utf-8")
     assert "Star Birthday 25%" not in r_non_star.data.decode("utf-8")
@@ -2865,7 +2866,7 @@ def test_part2_star_subscription_birthday_offers_and_offer_crud(auth_client):
         },
     )
     r_wrong_day = post_with_csrf(
-        owner_c, "/", {f"q{pid}": "1", "customer_id": str(cid_a)}, page="/", follow_redirects=True
+        owner_c, "/billing", {f"q{pid}": "1", "customer_id": str(cid_a)}, page="/billing", follow_redirects=True
     )
     assert "₹100.00" in r_wrong_day.data.decode("utf-8")
     assert "Star Birthday 25%" not in r_wrong_day.data.decode("utf-8")
@@ -2900,7 +2901,7 @@ def test_part2_star_subscription_birthday_offers_and_offer_crud(auth_client):
 
     # Second bill on the SAME birthday in the SAME year -> BLOCKED (pays full ₹100.00)!
     second_bday = post_with_csrf(
-        owner_c, "/", {f"q{pid}": "1", "customer_id": str(cid_a)}, page="/", follow_redirects=True
+        owner_c, "/billing", {f"q{pid}": "1", "customer_id": str(cid_a)}, page="/billing", follow_redirects=True
     )
     assert "₹100.00" in second_bday.data.decode("utf-8")
     assert "Star Birthday 25%" not in second_bday.data.decode("utf-8")
@@ -2921,7 +2922,7 @@ def test_part2_star_subscription_birthday_offers_and_offer_crud(auth_client):
 
     # Now Star customer CAN redeem birthday offer again (in-store billing pays ₹75.00)!
     reused = post_with_csrf(
-        owner_c, "/", {f"q{pid}": "1", "customer_id": str(cid_a)}, page="/", follow_redirects=True
+        owner_c, "/billing", {f"q{pid}": "1", "customer_id": str(cid_a)}, page="/billing", follow_redirects=True
     )
     reused_html = reused.data.decode("utf-8")
     assert "Star Birthday 25%" in reused_html
@@ -3246,15 +3247,15 @@ def test_part3_menu_groups_combos_pnl_and_atomic_race(auth_client):
 
 def test_part4_separate_bulk_menu_seed_and_approval_gate(tmp_path, monkeypatch):
     import payments
-    from seed import seed_demo_bulk_menu
+    from seed import seed_sample_bulk_menu
 
     db_path = str(tmp_path / "bulk_test.db")
     seed_database(db_path)
-    bres1 = seed_demo_bulk_menu(db_path)
+    bres1 = seed_sample_bulk_menu(db_path)
     assert bres1["skipped"] is False
     assert bres1["bulk_options"] == 10
     # Idempotent second call
-    assert seed_demo_bulk_menu(db_path)["skipped"] is True
+    assert seed_sample_bulk_menu(db_path)["skipped"] is True
 
     app = create_app()
     app.config["TESTING"] = True
@@ -3447,3 +3448,87 @@ def test_part4_separate_bulk_menu_seed_and_approval_gate(tmp_path, monkeypatch):
     assert con.execute("SELECT stock FROM products WHERE name='Veg Puff'").fetchone()[0] == p_now
     assert con.execute("SELECT stock FROM products WHERE name='Masala Bun'").fetchone()[0] == b_now
     con.close()
+
+
+def test_public_home_events_and_role_nav_links(auth_client):
+    owner_c, app = auth_client
+    today_iso = date.today().isoformat()
+
+    # Seed one product (cost ₹45, price ₹110), one festival offer, one private customer
+    post_with_csrf(
+        owner_c,
+        "/products",
+        {"name": "Festive Laddu Box", "cost": "45", "price": "110", "stock": "10", "dietary_type": "eggless"},
+    )
+    con = sqlite3.connect(app.config["DB"])
+    pid = con.execute("SELECT id FROM products WHERE name='Festive Laddu Box'").fetchone()[0]
+    con.close()
+    post_with_csrf(
+        owner_c,
+        "/offers",
+        {
+            "action": "add",
+            "name": "Festival 15% Off",
+            "offer_type": "percent",
+            "value": "15",
+            "product_id": str(pid),
+            "start_date": today_iso,
+            "end_date": today_iso,
+        },
+        page="/offers",
+    )
+    post_with_csrf(
+        owner_c,
+        "/customers",
+        {"name": "Private VIP Name", "phone": "9888877777"},
+        page="/customers",
+    )
+
+    # 1) VISITOR sees public Home (/) with all 4 main cards and ZERO owner links / secrets
+    visitor = app.test_client()
+    home_resp = visitor.get("/")
+    assert home_resp.status_code == 200
+    home_html = home_resp.data.decode("utf-8")
+    for link in ("/shop", "/bulk-orders", "/events", "/login"):
+        assert link in home_html, f"Missing {link} on public home page"
+    assert "127.0.0.1" not in home_html and "localhost" not in home_html
+    assert "Reports" not in home_html and "Private VIP Name" not in home_html
+
+    # 2) Public /events page leaks ZERO cost, profit, below-cost warnings, or customer PII
+    ev_resp = visitor.get("/events")
+    assert ev_resp.status_code == 200
+    ev_html = ev_resp.data.decode("utf-8")
+    assert "Festival 15% Off" in ev_html
+    assert "Star Membership" in ev_html
+    assert "Private VIP Name" not in ev_html and "9888877777" not in ev_html
+    assert "₹45.00" not in ev_html and "Profit" not in ev_html and "Below-cost" not in ev_html
+    assert "Home" in ev_html
+
+    # 3) Visitor visiting /billing redirects to /login?next=/billing (never 403)
+    b_redir = visitor.get("/billing")
+    assert b_redir.status_code == 302
+    assert "/login?next=/billing" in b_redir.headers["Location"]
+
+    # 4) Customer sees Home, Menu, Bulk Orders, Events & Offers, My Orders, My Account — NO owner nav links
+    cust = app.test_client()
+    cust.post(
+        "/customer/register",
+        data={
+            "csrf_token": get_csrf(cust, "/customer/register"),
+            "name": "Nav Checker",
+            "email": "navcheck@example.com",
+            "phone": "9000011223",
+            "password": "password123",
+            "confirm_password": "password123",
+        },
+    )
+    cust_home = cust.get("/").data.decode("utf-8")
+    assert "My Account" in cust_home and "Owner navigation" not in cust_home
+    assert "Reports" not in cust_home and "127.0.0.1" not in cust_home
+    assert cust.get("/billing").status_code == 302
+
+    # 5) Owner sees Home + Owner panel links on / and /billing
+    own_home = owner_c.get("/").data.decode("utf-8")
+    assert "Owner Panel" in own_home and "Billing" in own_home and "Home" in own_home
+    assert "127.0.0.1" not in own_home
+    assert owner_c.get("/billing").status_code == 200

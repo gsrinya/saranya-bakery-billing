@@ -1,0 +1,81 @@
+{% extends "base.html" %}
+{% from "_brand_logo.html" import saranya_wordmark %}
+{% block title %}{{ bakery_name }} — Home{% endblock %}
+{% block body %}
+<section class="card" style="background: linear-gradient(155deg, #43281c 0%, #3b2318 60%, #2c1911 100%); color:#fbf3e8; border:0; padding:34px 28px; text-align:center;">
+  <div style="margin-bottom:8px;">
+    {{ saranya_wordmark('dark', show_bakery=true, size_class='hero-wm') }}
+  </div>
+  <div style="font-size:0.74rem; letter-spacing:0.16em; color:rgba(251,243,232,0.78); margin-bottom:14px;">
+    {{ bakery_caption }}
+  </div>
+  <h1 style="font-family:Georgia, 'Times New Roman', serif; font-weight:400; font-size:clamp(1.7rem, 3.6vw, 2.3rem); margin:0 0 10px; color:#fff8ee;">
+    Freshly baked. Made with care.
+  </h1>
+  <p style="max-width:560px; margin:0 auto; color:rgba(251,243,232,0.86); font-size:1rem;">
+    Browse our daily menu and value combos, request bulk catering packs, explore festival &amp; Star member offers, or sign in to manage your orders.
+  </p>
+  {% if is_customer and customer %}
+    <div style="margin-top:16px;">
+      <span class="badge {{ customer.badge_class }}" style="font-size:0.9rem; padding:6px 14px;">Signed in: {{ customer.name }} · {{ customer.badge_label }}</span>
+    </div>
+  {% elif is_owner %}
+    <div style="margin-top:16px;">
+      <span class="badge" style="background:rgba(255,255,255,0.16); color:#fff; border:1px solid rgba(255,255,255,0.35); padding:6px 14px;">Signed in as Owner ({{ current_user }})</span>
+    </div>
+  {% endif %}
+</section>
+
+<div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 16px;">
+  <a href="{{ url_for('shop') }}" class="card" style="text-decoration:none; color:inherit; display:flex; flex-direction:column; gap:8px; margin-bottom:0;">
+    <h2 style="margin:0; color:var(--brand);">Menu</h2>
+    <p class="muted" style="margin:0; flex:1;">
+      Single bakery items and value combos grouped by For 1, For 2, Parties, House Parties, and Other Events.
+      {% if combo_count %}<strong>{{ combo_count }}</strong> active combo{{ '' if combo_count == 1 else 's' }}.{% endif %}
+    </p>
+    <span class="btn btn-sm" style="align-self:flex-start;">Browse Menu &rarr;</span>
+  </a>
+
+  <a href="{{ url_for('bulk_orders') }}" class="card" style="text-decoration:none; color:inherit; display:flex; flex-direction:column; gap:8px; margin-bottom:0;">
+    <h2 style="margin:0; color:var(--brand);">Bulk Orders</h2>
+    <p class="muted" style="margin:0; flex:1;">
+      Separate catering packs and combos with minimum quantities, notice periods, and owner confirmation before payment.
+      {% if bulk_count %}<strong>{{ bulk_count }}</strong> option{{ '' if bulk_count == 1 else 's' }}.{% endif %}
+    </p>
+    <span class="btn btn-sm" style="align-self:flex-start;">View Bulk Menu &rarr;</span>
+  </a>
+
+  <a href="{{ url_for('events_page') }}" class="card" style="text-decoration:none; color:inherit; display:flex; flex-direction:column; gap:8px; margin-bottom:0;">
+    <h2 style="margin:0; color:var(--brand);">Events &amp; Offers</h2>
+    <p class="muted" style="margin:0; flex:1;">
+      {% if solemn %}
+        Observing {{ solemn.name }} today — festive offers are paused. View upcoming South Indian festivals.
+      {% else %}
+        Festival specials, Star Membership birthday offers, and upcoming South Indian celebrations.
+        {% if offer_count %}<strong>{{ offer_count }}</strong> active offer{{ '' if offer_count == 1 else 's' }} today.{% endif %}
+      {% endif %}
+    </p>
+    <span class="btn btn-sm" style="align-self:flex-start;">See Events &amp; Offers &rarr;</span>
+  </a>
+
+  {% if is_owner %}
+  <a href="{{ url_for('billing') }}" class="card" style="text-decoration:none; color:inherit; display:flex; flex-direction:column; gap:8px; margin-bottom:0; border-color:#8f82c9; background:#f8f6ff;">
+    <h2 style="margin:0; color:var(--brand);">Owner Panel</h2>
+    <p class="muted" style="margin:0; flex:1;">Go straight to in-store Billing, online orders, bulk requests, customers, inventory, and profit reports.</p>
+    <span class="btn btn-sm" style="align-self:flex-start;">Open Billing &rarr;</span>
+  </a>
+  {% elif is_customer %}
+  <a href="{{ url_for('my_orders') }}" class="card" style="text-decoration:none; color:inherit; display:flex; flex-direction:column; gap:8px; margin-bottom:0; border-color:#e0b354; background:#fffaf0;">
+    <h2 style="margin:0; color:#7c4d00;">My Orders &amp; Account</h2>
+    <p class="muted" style="margin:0; flex:1;">Track your orders, download bills, view your loyalty badge, and manage your birthday (day &amp; month only).</p>
+    <span class="btn btn-sm" style="align-self:flex-start;">Open My Orders &rarr;</span>
+  </a>
+  {% else %}
+  <a href="{{ url_for('login') }}" class="card" style="text-decoration:none; color:inherit; display:flex; flex-direction:column; gap:8px; margin-bottom:0; border-color:#e5cda8; background:#fffaf2;">
+    <h2 style="margin:0; color:#b45a28;">Login / Sign Up</h2>
+    <p class="muted" style="margin:0; flex:1;">Customers can sign in or create an account to order. Bakery owners can sign in to manage the shop.</p>
+    <span class="btn btn-sm" style="align-self:flex-start; background:#b45a28;">Sign In &rarr;</span>
+  </a>
+  {% endif %}
+</div>
+{% endblock %}

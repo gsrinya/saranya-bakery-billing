@@ -989,10 +989,11 @@
   <header class="topbar">
     <div class="nav-wrap">
       <div class="brand-group">
-        <a href="{{ url_for('billing') }}" class="brand" aria-label="{{ bakery_name }}">{{ saranya_wordmark('dark', show_bakery=true, size_class='header-wm') }}</a>
+        <a href="{{ url_for('home') }}" class="brand" aria-label="{{ bakery_name }}">{{ saranya_wordmark('dark', show_bakery=true, size_class='header-wm') }}</a>
         <span class="brand-caption">{{ bakery_caption }}</span>
       </div>
       <nav class="nav-links" aria-label="Main navigation">
+        <a href="{{ url_for('home') }}" class="{{ 'active' if request.endpoint == 'home' }}">Home</a>
         <a href="{{ url_for('billing') }}" class="{{ 'active' if request.endpoint == 'billing' }}">Billing</a>
         <a href="{{ url_for('bills') }}" class="{{ 'active' if request.endpoint in ('bills', 'view_bill') }}">Bills</a>
         <a href="{{ url_for('admin_orders') }}" class="{{ 'active' if request.endpoint == 'admin_orders' }}">Online{% if new_online_order_count %}<span class="nav-pill" aria-label="{{ new_online_order_count }} new">{{ new_online_order_count }}</span>{% endif %}</a>
@@ -1000,12 +1001,11 @@
         <a href="{{ url_for('customers') }}" class="{{ 'active' if request.endpoint in ('customers', 'customer_detail', 'edit_customer') }}">Customers</a>
         <a href="{{ url_for('products') }}" class="{{ 'active' if request.endpoint in ('products', 'edit_product') }}">Products</a>
         <a href="{{ url_for('admin_combos') }}" class="{{ 'active' if request.endpoint in ('admin_combos', 'edit_combo') }}">Combos</a>
-        <a href="{{ url_for('offers_page') }}" class="{{ 'active' if request.endpoint == 'offers_page' }}">Offers</a>
+        <a href="{{ url_for('offers_page') }}" class="{{ 'active' if request.endpoint in ('offers_page', 'edit_offer') }}">Offers</a>
         <a href="{{ url_for('star_events') }}" class="{{ 'active' if request.endpoint == 'star_events' }}">Star</a>
         <a href="{{ url_for('festivals_page') }}" class="{{ 'active' if request.endpoint == 'festivals_page' }}">Festivals</a>
         <a href="{{ url_for('reports') }}" class="{{ 'active' if request.endpoint == 'reports' }}">Reports</a>
-        <a href="{{ url_for('settings_page') }}" class="{{ 'active' if request.endpoint == 'settings_page' }}">Settings</a>
-        <a href="{{ url_for('shop') }}" class="{{ 'active' if request.endpoint == 'shop' }}">Shop</a>
+        <a href="{{ url_for('settings_page') }}" class="{{ 'active' if request.endpoint in ('settings_page', 'admin_invites') }}">Settings</a>
       </nav>
       <div class="nav-user">
         <a href="{{ url_for('change_password') }}" class="user-link" title="Change password"><strong>{{ current_user }}</strong></a>
@@ -1020,12 +1020,14 @@
   <header class="topbar">
     <div class="nav-wrap">
       <div class="brand-group">
-        <a href="{{ url_for('shop') }}" class="brand" aria-label="{{ bakery_name }}">{{ saranya_wordmark('dark', show_bakery=true, size_class='header-wm') }}</a>
+        <a href="{{ url_for('home') }}" class="brand" aria-label="{{ bakery_name }}">{{ saranya_wordmark('dark', show_bakery=true, size_class='header-wm') }}</a>
         <span class="brand-caption">{{ bakery_caption }}</span>
       </div>
       <nav class="nav-links" aria-label="Customer navigation">
-        <a href="{{ url_for('shop') }}" class="{{ 'active' if request.endpoint == 'shop' }}">Shop</a>
+        <a href="{{ url_for('home') }}" class="{{ 'active' if request.endpoint == 'home' }}">Home</a>
+        <a href="{{ url_for('shop') }}" class="{{ 'active' if request.endpoint == 'shop' }}">Menu</a>
         <a href="{{ url_for('bulk_orders') }}" class="{{ 'active' if request.endpoint == 'bulk_orders' }}">Bulk Orders</a>
+        <a href="{{ url_for('events_page') }}" class="{{ 'active' if request.endpoint == 'events_page' }}">Events &amp; Offers</a>
         <a href="{{ url_for('cart_view') }}" class="{{ 'active' if request.endpoint in ('cart_view', 'checkout') }}">Cart{% if cart_count %}<span class="nav-pill" aria-label="{{ cart_count }} items">{{ cart_count }}</span>{% endif %}</a>
         <a href="{{ url_for('my_orders') }}" class="{{ 'active' if request.endpoint in ('my_orders', 'my_order_detail') }}">My Orders</a>
         <a href="{{ url_for('customer_account') }}" class="{{ 'active' if request.endpoint == 'customer_account' }}">My Account</a>
@@ -1039,22 +1041,22 @@
       </div>
     </div>
   </header>
-  {% elif request.endpoint in ('shop', 'cart_view', 'bulk_orders') %}
+  {% elif request.endpoint in ('home', 'shop', 'cart_view', 'bulk_orders', 'events_page', 'handle_http_error') or request.endpoint is none %}
   <header class="topbar">
     <div class="nav-wrap">
       <div class="brand-group">
-        <a href="{{ url_for('shop') }}" class="brand" aria-label="{{ bakery_name }}">{{ saranya_wordmark('dark', show_bakery=true, size_class='header-wm') }}</a>
+        <a href="{{ url_for('home') }}" class="brand" aria-label="{{ bakery_name }}">{{ saranya_wordmark('dark', show_bakery=true, size_class='header-wm') }}</a>
         <span class="brand-caption">{{ bakery_caption }}</span>
       </div>
       <nav class="nav-links" aria-label="Store navigation">
-        <a href="{{ url_for('shop') }}" class="{{ 'active' if request.endpoint == 'shop' }}">Shop</a>
+        <a href="{{ url_for('home') }}" class="{{ 'active' if request.endpoint == 'home' }}">Home</a>
+        <a href="{{ url_for('shop') }}" class="{{ 'active' if request.endpoint == 'shop' }}">Menu</a>
         <a href="{{ url_for('bulk_orders') }}" class="{{ 'active' if request.endpoint == 'bulk_orders' }}">Bulk Orders</a>
+        <a href="{{ url_for('events_page') }}" class="{{ 'active' if request.endpoint == 'events_page' }}">Events &amp; Offers</a>
         <a href="{{ url_for('cart_view') }}" class="{{ 'active' if request.endpoint == 'cart_view' }}">Cart{% if cart_count %}<span class="nav-pill" aria-label="{{ cart_count }} items">{{ cart_count }}</span>{% endif %}</a>
-        <a href="{{ url_for('customer_login') }}">Customer Sign In</a>
-        <a href="{{ url_for('customer_register') }}">Create Account</a>
       </nav>
       <div class="nav-user">
-        <a href="{{ url_for('login') }}" class="user-link">Owner Login</a>
+        <a href="{{ url_for('login') }}" class="btn-logout" style="text-decoration:none;">Login</a>
       </div>
     </div>
   </header>

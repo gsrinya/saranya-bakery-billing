@@ -1,0 +1,155 @@
+{% extends "base.html" %}
+{% block title %}Events &amp; Offers — {{ bakery_name }}{% endblock %}
+{% block body %}
+<div class="page-head">
+  <div>
+    <h1>Events &amp; Offers</h1>
+    <div class="muted">Festival specials, Star Membership perks, once-a-year birthday offers, and upcoming South Indian festivals.</div>
+  </div>
+  <div class="actions">
+    <a href="{{ url_for('home') }}" class="btn btn-secondary btn-sm">&larr; Home</a>
+    <a href="{{ url_for('shop') }}" class="btn btn-sm">Browse Menu</a>
+  </div>
+</div>
+
+{% if solemn %}
+<div class="flash info" role="note">
+  <strong>Observing {{ solemn.name }}</strong> — celebratory animations and promotional offers are paused today.
+</div>
+{% else %}
+<h2>Active Offers Today ({{ active_offers|length }})</h2>
+<div class="card">
+  {% if active_offers %}
+  <div style="display:grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); gap: 12px;">
+    {% for o in active_offers %}
+    <div style="border:1px solid var(--border); border-radius:10px; padding:14px; display:flex; flex-direction:column; gap:6px;">
+      <div style="font-weight:700; font-size:1.02rem;">{{ o.name }}</div>
+      <div class="muted" style="font-size:0.9rem;">
+        {% if o.offer_type == 'percent' %}
+          {{ "%.0f"|format(o.value) }}% off
+        {% elif o.offer_type == 'flat' %}
+          {{ o.value|inr }} off
+        {% else %}
+          Combo saving: {{ o.value|inr }} off
+        {% endif %}
+        {% if o.product_name %} · {{ o.product_name }}{% endif %}
+        {% if o.combo_product_name %} + {{ o.combo_product_name }}{% endif %}
+      </div>
+      <div style="display:flex; flex-wrap:wrap; gap:6px; margin-top:2px;">
+        {% if o.is_birthday %}
+          <span class="badge badge-gold">Birthday · Star Only</span>
+        {% elif o.star_only %}
+          <span class="badge badge-gold">Gold · Star Only</span>
+        {% else %}
+          <span class="badge ok">All Customers</span>
+        {% endif %}
+        {% if o.event_label %}
+          <span class="badge badge-lunar">{{ o.event_label }}</span>
+        {% endif %}
+      </div>
+      <div class="muted" style="font-size:0.78rem; margin-top:auto;">Valid: {{ o.start_date }} &rarr; {{ o.end_date }}</div>
+    </div>
+    {% endfor %}
+  </div>
+  {% else %}
+  <div class="empty">No active promotional offers today. Check upcoming events below!</div>
+  {% endif %}
+</div>
+{% endif %}
+
+<div class="card" style="background:#fffbeb; border-color:#d4af37;">
+  <h2 style="margin-top:0;">Star Membership (Gold) &amp; Birthday Offers</h2>
+  <p style="margin:0 0 8px;">
+    Join our <strong>Star Membership</strong> ({{ (settings.star_plan_price or 499)|inr }} / {{ settings.star_plan_days or 365 }} days) to unlock:
+  </p>
+  <ul style="margin:0; padding-left:18px;">
+    <li>Exclusive <strong>Star-only</strong> festival offers and bulk event deals.</li>
+    <li><strong>Once-a-year exact birthday offer</strong> — add your birth <strong>day and month only</strong> (we never store birth year) in your account.</li>
+  </ul>
+  <div class="actions" style="margin-top:12px;">
+    {% if is_customer %}
+      <a href="{{ url_for('customer_account') }}" class="btn btn-sm">Manage Birthday &amp; Status</a>
+    {% elif not is_owner %}
+      <a href="{{ url_for('customer_register') }}" class="btn btn-sm">Create Customer Account</a>
+      <a href="{{ url_for('login') }}" class="btn btn-secondary btn-sm">Sign In</a>
+    {% else %}
+      <a href="{{ url_for('star_events') }}" class="btn btn-sm">Manage Star Events</a>
+    {% endif %}
+  </div>
+</div>
+
+{% if upcoming_offers and not solemn %}
+<h2>Upcoming Offers</h2>
+<div class="card">
+  <div class="table-wrap">
+    <table class="responsive">
+      <thead>
+        <tr>
+          <th>Offer</th>
+          <th>Discount</th>
+          <th>Starts</th>
+          <th>Ends</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for o in upcoming_offers %}
+        <tr>
+          <td data-label="Offer">
+            <strong>{{ o.name }}</strong>
+            {% if o.is_birthday %}<span class="badge badge-gold">Birthday · Star Only</span>
+            {% elif o.star_only %}<span class="badge badge-gold">Gold · Star Only</span>{% endif %}
+            {% if o.event_label %}<span class="badge badge-lunar">{{ o.event_label }}</span>{% endif %}
+          </td>
+          <td data-label="Discount">
+            {% if o.offer_type == 'percent' %}{{ "%.0f"|format(o.value) }}% off
+            {% elif o.offer_type == 'flat' %}{{ o.value|inr }} off
+            {% else %}{{ o.value|inr }} combo off{% endif %}
+          </td>
+          <td data-label="Starts">{{ o.start_date }}</td>
+          <td data-label="Ends">{{ o.end_date }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endif %}
+
+<h2>Upcoming Festival Calendar</h2>
+<div class="card">
+  {% if upcoming_festivals %}
+  <div class="table-wrap">
+    <table class="responsive">
+      <thead>
+        <tr>
+          <th>Festival</th>
+          <th>Dates</th>
+          <th>Special Suggestion</th>
+          <th>Notes</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for f in upcoming_festivals %}
+        <tr>
+          <td data-label="Festival"><strong>{{ f.name }}</strong></td>
+          <td data-label="Dates" style="white-space:nowrap;">{{ f.start_date }}{% if f.end_date != f.start_date %} &rarr; {{ f.end_date }}{% endif %}</td>
+          <td data-label="Suggestion">
+            {% if f.special_suggestion %}{{ f.special_suggestion }}{% else %}—{% endif %}
+            {% if f.special_dietary == 'eggless' %}<span class="diet-chip diet-eggless">Eggless</span>
+            {% elif f.special_dietary == 'egg' %}<span class="diet-chip diet-egg">Contains Egg</span>{% endif %}
+          </td>
+          <td data-label="Notes">
+            {% if f.is_solemn %}<span class="badge badge-solemn">Solemn day (no offers)</span>
+            {% elif f.may_shift_lunar %}<span class="badge badge-lunar">May shift with moon sighting</span>
+            {% else %}<span class="muted">Festival</span>{% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="empty">No upcoming festivals scheduled yet.</div>
+  {% endif %}
+</div>
+{% endblock %}

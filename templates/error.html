@@ -4,10 +4,13 @@
 <div class="card auth-card" style="text-align: center;">
   <h1>Error {{ code }}</h1>
   <p class="muted">{{ message }}</p>
-  {% if is_owner %}
-    <a href="{{ url_for('billing') }}" class="btn">Back to Billing</a>
-  {% else %}
-    <a href="{{ url_for('shop') }}" class="btn">Back to Shop</a>
-  {% endif %}
+  <div class="actions" style="justify-content:center;">
+    <a href="{{ url_for('home') }}" class="btn">Home</a>
+    {% if is_owner %}
+      <a href="{{ url_for('billing') }}" class="btn btn-secondary">Back to Billing</a>
+    {% else %}
+      <a href="{{ url_for('shop') }}" class="btn btn-secondary">Browse Menu</a>
+    {% endif %}
+  </div>
 </div>
 {% endblock %}

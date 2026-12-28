@@ -1,7 +1,7 @@
 """Production entrypoint for Railway / Gunicorn.
 
 - Ensures the SQLite database directory (e.g. /data) exists.
-- Initializes schema and, when BAKERY_SEED_DEMO=1 on an empty DB, loads demo data idempotently.
+- Initializes schema and, when BAKERY_SEED_SAMPLE=1 on an empty DB, loads sample data idempotently.
 - Execs Gunicorn with 1 worker + 8 threads (best fit for SQLite WAL + in-memory rate limiter).
 """
 
@@ -24,18 +24,18 @@ def bootstrap_db() -> None:
         client.get("/health")
         client.get("/shop")
 
-    if os.environ.get("BAKERY_SEED_DEMO") == "1":
+    if os.environ.get("BAKERY_SEED_SAMPLE") == "1":
         from seed import (
             seed_database,
-            seed_demo_bulk_menu,
-            seed_demo_customers,
-            seed_demo_festival_specials,
+            seed_sample_bulk_menu,
+            seed_sample_customers,
+            seed_sample_festival_specials,
         )
 
         seed_database(db_path)
-        seed_demo_customers(db_path)
-        seed_demo_festival_specials(db_path)
-        seed_demo_bulk_menu(db_path)
+        seed_sample_customers(db_path)
+        seed_sample_festival_specials(db_path)
+        seed_sample_bulk_menu(db_path)
 
 
 def main() -> None:

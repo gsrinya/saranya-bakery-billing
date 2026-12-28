@@ -1,0 +1,52 @@
+"""PythonAnywhere WSGI configuration template for SARANYA BAKERY.
+
+HOW TO USE:
+1. Upload this project folder (WITHOUT bakery.db, .env, or .venv) to PythonAnywhere,
+   for example: /home/YOUR_USERNAME/saranya-bakery
+2. On PythonAnywhere -> Web -> WSGI configuration file, replace its contents with this file.
+3. Replace YOUR_USERNAME and every CHANGE_ME_* value below.
+   NEVER commit real SECRET_KEY, passwords, or API keys to GitHub.
+"""
+
+import os
+import sys
+
+# Path to your uploaded project folder on PythonAnywhere
+PROJECT_DIR = "/home/YOUR_USERNAME/saranya-bakery"
+if PROJECT_DIR not in sys.path:
+    sys.path.insert(0, PROJECT_DIR)
+
+# Required security settings (keep secrets only here in PythonAnywhere, never in Git)
+os.environ["SECRET_KEY"] = "CHANGE_ME_LONG_RANDOM_64_HEX_STRING"
+os.environ["OWNER_SETUP_CODE"] = "CHANGE_ME_STRONG_OWNER_SETUP_CODE"
+
+# Use the separate sample database (made-up data only) — never upload your real bakery.db
+os.environ["BAKERY_DB"] = os.path.join(PROJECT_DIR, "saranya_sample.db")
+
+# Branding & HTTPS production flags
+os.environ["BAKERY_NAME"] = "SARANYA BAKERY"
+os.environ["BAKERY_CAPTION"] = "AS PURE AS SWAMIJI BLESSINGS"
+os.environ["BAKERY_SECURE_COOKIE"] = "1"
+os.environ["BAKERY_TRUST_PROXY"] = "1"
+
+# Optional initial owner account (only used if the DB has NO owner yet)
+# os.environ["BAKERY_USERNAME"] = "owner"
+# os.environ["BAKERY_PASSWORD"] = "CHANGE_ME_STRONG_OWNER_PASSWORD"
+# os.environ["BAKERY_OWNER_EMAIL"] = "you@example.com"
+
+# Optional Razorpay TEST mode keys (Note: api.razorpay.com may need allowlisting on Free plan)
+# os.environ["RAZORPAY_KEY_ID"] = "rzp_test_..."
+# os.environ["RAZORPAY_KEY_SECRET"] = "..."
+
+# Optional SMTP email (Note: Free plan only allows Gmail SMTP directly)
+# os.environ["SMTP_HOST"] = "smtp.gmail.com"
+# os.environ["SMTP_PORT"] = "587"
+# os.environ["SMTP_USER"] = "yourgmail@gmail.com"
+# os.environ["SMTP_PASSWORD"] = "YOUR_GMAIL_APP_PASSWORD"
+# os.environ["SMTP_FROM"] = "yourgmail@gmail.com"
+# os.environ["SMTP_USE_TLS"] = "1"
+
+from app import create_app  # noqa: E402
+
+application = create_app()
+application.debug = False

@@ -4,7 +4,7 @@
 
 A mobile-friendly bakery **billing, inventory, loyalty, online ordering, and profit & loss** web app built with **Python, Flask, and SQLite**. All amounts are formatted in **Indian rupees (₹)**.
 
-> **Note on sample data:** Screenshots and `seed.py` use sample products, customers, bills, offers, and waste records created for demonstration and portfolio preview. They are not real customer sales.
+> **Note on sample data:** Screenshots and `seed.py` use sample products, customers, bills, offers, and waste records created for portfolio preview. They are not real customer sales.
 
 ---
 
@@ -75,8 +75,8 @@ bakery/
 ├── charts.py               # Accessible inline SVG P&L charts (non-color-only loss markers)
 ├── festivals.py            # Offline festival SVG artwork, greetings & 2026–2027 dates
 ├── offers_engine.py        # Percent/flat/combo offer calculation, solemn & below-cost guards
-├── seed.py                 # Idempotent demo seeders (--with-customers, --with-festivals)
-├── test_app.py             # 37 pytest tests covering all features, RBAC, race & security checks
+├── seed.py                 # Idempotent sample seeders (--with-customers, --with-festivals, --with-bulk)
+├── test_app.py             # 42 pytest tests covering all features, RBAC, race & security checks
 ├── requirements.txt        # Runtime dependency (Flask)
 ├── requirements-dev.txt    # Runtime + pytest
 ├── static/
@@ -102,10 +102,11 @@ pip install -r requirements.txt
 
 $env:SECRET_KEY = "replace-with-a-long-random-secret"
 
-# Optional sample data (products, bills, waste, demo customers, starter festival specials)
+# Optional sample data (products, bills, waste, sample customers, starter festival specials, bulk options)
 python seed.py
 python seed.py --with-customers
 python seed.py --with-festivals
+python seed.py --with-bulk
 
 python app.py
 ```

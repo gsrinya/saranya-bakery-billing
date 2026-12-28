@@ -261,7 +261,7 @@
 
   <main class="sl-form-pane">
     <div class="sl-form-inner">
-      <a href="{{ url_for('shop') }}" class="sl-back">&larr; Back to home</a>
+      <a href="{{ url_for('home') }}" class="sl-back">&larr; Back to home</a>
 
       {% for category, message in get_flashed_messages(with_categories=true) %}
         <div class="flash {{ category }}" role="alert">{{ message }}</div>

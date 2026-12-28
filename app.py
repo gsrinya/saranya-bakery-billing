@@ -613,6 +613,7 @@ AUTH_LOOP_PREFIXES = (
 )
 
 OWNER_ONLY_PREFIXES = (
+    "/billing",
     "/bills",
     "/admin",
     "/customers",
@@ -655,8 +656,6 @@ def is_safe_internal_path(target: str | None) -> bool:
 
 def is_owner_only_path(target: str) -> bool:
     path = urlsplit(target).path
-    if path == "/":
-        return True
     return any(path == p or path.startswith(p + "/") for p in OWNER_ONLY_PREFIXES)
 
 
@@ -3523,7 +3522,116 @@ def create_app() -> Flask:
         flash("You have been signed out.", "info")
         return redirect(url_for("customer_login") if role == "customer" else url_for("login"))
 
-    @application.route("/", methods=["GET", "POST"])
+    @application.route("/")
+    def home():
+        """Public single-link landing page linking to Menu, Bulk Orders, Events & Offers, and Login."""
+        con = get_db()
+        settings = get_settings(con)
+        today_iso = date.today().isoformat()
+        solemn = is_solemn_day(con, today_iso)
+        offer_count = 0
+        if not solemn:
+            offer_count = int(
+                con.execute(
+                    "SELECT COUNT(*) FROM offers WHERE is_active = 1 AND start_date <= ? AND end_date >= ?",
+                    (today_iso, today_iso),
+                ).fetchone()[0]
+            )
+        combo_count = int(
+            con.execute(
+                "SELECT COUNT(*) FROM combos WHERE menu_scope = 'regular' AND is_active = 1"
+            ).fetchone()[0]
+        )
+        bulk_count = int(
+            con.execute(
+                "SELECT COUNT(*) FROM combos WHERE menu_scope = 'bulk' AND is_active = 1"
+            ).fetchone()[0]
+        )
+        user = get_current_user_row(con)
+        customer_summary = None
+        if user and user["role"] == "customer" and user["customer_id"]:
+            customer_summary = get_customer_summary(con, user["customer_id"], settings)
+        return render_template(
+            "home.html",
+            offer_count=offer_count,
+            combo_count=combo_count,
+            bulk_count=bulk_count,
+            solemn=solemn,
+            settings=settings,
+            customer=customer_summary,
+        )
+
+    @application.route("/events")
+    def events_page():
+        """Public, customer-safe Events & Offers page (zero cost, profit, or customer PII)."""
+        con = get_db()
+        settings = get_settings(con)
+        today_iso = date.today().isoformat()
+        solemn = is_solemn_day(con, today_iso)
+        active_offers = (
+            []
+            if solemn
+            else [
+                dict(o)
+                for o in con.execute(
+                    """SELECT o.id, o.name, o.offer_type, o.value, o.star_only,
+                              o.is_birthday, o.event_label, o.combo_qty_a, o.combo_qty_b,
+                              o.start_date, o.end_date,
+                              p.name AS product_name, pb.name AS combo_product_name
+                       FROM offers o
+                       LEFT JOIN products p ON p.id = o.product_id
+                       LEFT JOIN products pb ON pb.id = o.combo_product_id
+                       WHERE o.is_active = 1 AND o.start_date <= ? AND o.end_date >= ?
+                       ORDER BY o.star_only ASC, o.is_birthday DESC, o.id DESC""",
+                    (today_iso, today_iso),
+                ).fetchall()
+            ]
+        )
+        upcoming_offers = (
+            []
+            if solemn
+            else [
+                dict(o)
+                for o in con.execute(
+                    """SELECT o.id, o.name, o.offer_type, o.value, o.star_only,
+                              o.is_birthday, o.event_label, o.start_date, o.end_date,
+                              p.name AS product_name
+                       FROM offers o
+                       LEFT JOIN products p ON p.id = o.product_id
+                       WHERE o.is_active = 1 AND o.start_date > ?
+                       ORDER BY o.start_date ASC, o.id DESC
+                       LIMIT 12""",
+                    (today_iso,),
+                ).fetchall()
+            ]
+        )
+        upcoming_festivals = [
+            dict(f)
+            for f in con.execute(
+                """SELECT name, religion, start_date, end_date, may_shift_lunar,
+                          is_solemn, special_suggestion, special_dietary
+                   FROM festival_dates
+                   WHERE is_enabled = 1 AND end_date >= ?
+                   ORDER BY start_date ASC
+                   LIMIT 12""",
+                (today_iso,),
+            ).fetchall()
+        ]
+        user = get_current_user_row(con)
+        customer_summary = None
+        if user and user["role"] == "customer" and user["customer_id"]:
+            customer_summary = get_customer_summary(con, user["customer_id"], settings)
+        return render_template(
+            "events.html",
+            active_offers=active_offers,
+            upcoming_offers=upcoming_offers,
+            upcoming_festivals=upcoming_festivals,
+            solemn=solemn,
+            settings=settings,
+            customer=customer_summary,
+        )
+
+    @application.route("/billing", methods=["GET", "POST"])
     @owner_required
     def billing():
         con = get_db()
