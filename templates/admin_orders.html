@@ -118,6 +118,9 @@
           </td>
           <td data-label="Fulfillment">
             <span class="badge">{{ fulfillment_labels.get(o.fulfillment_type, o.fulfillment_type) }}</span>
+            {% if o.is_preorder and o.scheduled_for %}
+              <div style="margin-top:3px;"><span class="badge badge-lunar" style="font-size:0.7rem;">Pre-order · {{ o.scheduled_for|replace('T', ' ') }}</span></div>
+            {% endif %}
           </td>
           <td data-label="Payment">
             {% if o.payment_status == 'paid' %}
@@ -132,8 +135,13 @@
             <div class="muted" style="font-size:0.74rem; margin-top:2px;">
               {{ 'Razorpay' if o.payment_method == 'razorpay' else 'Cash' }}
             </div>
-            {% if o.status == 'voided' and o.payment_status == 'paid' %}
+            {% if o.refund_status == 'pending' %}
+              <div class="loss" style="font-size:0.74rem; font-weight:700;">Refund due: {{ o.refund_due_amount|inr }}</div>
+            {% elif o.status == 'voided' and o.payment_status == 'paid' %}
               <div class="loss" style="font-size:0.74rem;">Refund manually</div>
+            {% endif %}
+            {% if o.cancelled_by %}
+              <div class="muted" style="font-size:0.72rem;">Cancelled by {{ o.cancelled_by }}</div>
             {% endif %}
           </td>
           <td data-label="Status">
@@ -174,6 +182,13 @@
                   <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                   <input type="hidden" name="next" value="{{ request.full_path.rstrip('?') }}">
                   <button type="submit" class="btn-secondary btn-sm">Mark Paid</button>
+                </form>
+              {% endif %}
+              {% if o.refund_status == 'pending' %}
+                <form method="post" action="{{ url_for('mark_order_refund_done', bill_id=o.id) }}" class="inline-form" data-confirm="Mark refund of {{ o.refund_due_amount|inr }} completed for Order #{{ o.id }}?">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                  <input type="hidden" name="next" value="{{ request.full_path.rstrip('?') }}">
+                  <button type="submit" class="btn-secondary btn-sm">Mark Refund Done</button>
                 </form>
               {% endif %}
             </div>

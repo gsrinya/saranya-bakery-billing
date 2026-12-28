@@ -123,6 +123,26 @@
       </label>
     </div>
 
+    <label class="field">
+      Event pre-order minimum notice (hours)
+      <input type="number" name="preorder_notice_hours" min="0" max="720" step="1" value="{{ settings.preorder_notice_hours if settings.preorder_notice_hours is not none else 24 }}" required>
+    </label>
+
+    <div class="form-grid">
+      <label class="field">
+        Online platform fee (₹)
+        <input type="number" name="platform_fee" min="0" step="0.01" value="{{ settings.platform_fee if settings.platform_fee is not none else 5 }}" required>
+      </label>
+      <label class="field">
+        Online delivery fee (₹)
+        <input type="number" name="delivery_fee" min="0" step="0.01" value="{{ settings.delivery_fee if settings.delivery_fee is not none else 30 }}" required>
+      </label>
+      <label class="field">
+        Free delivery minimum (₹)
+        <input type="number" name="free_delivery_min" min="0" step="0.01" value="{{ settings.free_delivery_min if settings.free_delivery_min is not none else 499 }}" required>
+      </label>
+    </div>
+
     <label style="display:flex; align-items:center; gap:10px; font-weight:600; cursor:pointer;">
       <input type="checkbox" name="allow_offer_stacking" value="1" {% if settings.allow_offer_stacking %}checked{% endif %} style="width:20px; height:20px;">
       Allow multiple offers to stack on the same item (off = 1 best offer per item)
@@ -141,6 +161,8 @@
     <li style="margin-top:6px;"><span class="badge badge-silver">Silver · Regular</span> — <strong>{{ settings.regular_min_orders }}+</strong> active orders in the last {{ settings.category_window_days }} days (without an active Star subscription).</li>
     <li style="margin-top:6px;"><span class="badge badge-bronze">Bronze · Normal</span> — Everyone else.</li>
     <li style="margin-top:6px;"><span class="badge badge-bulk">Bulk order</span> — <strong>{{ settings.bulk_min_items }}+</strong> total items in one bill; fewer items is a <span class="badge badge-regular">Regular order</span>.</li>
+    <li style="margin-top:6px;"><span class="badge badge-lunar">Event pre-orders</span> — Require at least <strong>{{ settings.preorder_notice_hours if settings.preorder_notice_hours is not none else 24 }} hours'</strong> notice before the scheduled date &amp; time.</li>
+    <li style="margin-top:6px;"><span class="badge badge-regular">Online order fees</span> — Platform fee <strong>{{ (settings.platform_fee if settings.platform_fee is not none else 5)|inr }}</strong> (online orders only), delivery fee <strong>{{ (settings.delivery_fee if settings.delivery_fee is not none else 30)|inr }}</strong>, free delivery on orders of <strong>{{ (settings.free_delivery_min if settings.free_delivery_min is not none else 499)|inr }}+</strong>. In-store bills stay ₹0.</li>
   </ul>
 </div>
 {% endblock %}

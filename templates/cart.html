@@ -104,6 +104,17 @@
     </table>
   </div>
 
+  {% if cart_summary.free_delivery_min > 0 %}
+    <div class="flash {{ 'success' if cart_summary.free_delivery_unlocked else 'info' }}" style="font-size:0.88rem; margin:12px 0 0;">
+      {% if cart_summary.free_delivery_unlocked %}
+        <strong>Free delivery unlocked!</strong> Your order qualifies for free home delivery.
+      {% else %}
+        Add <strong>{{ cart_summary.amount_to_free_delivery | inr }}</strong> more for <strong>free delivery</strong>!
+        <span class="muted">(Orders below {{ cart_summary.free_delivery_min | inr }} are still delivered with a {{ cart_summary.base_delivery_fee | inr }} delivery fee. Pickup is always free.)</span>
+      {% endif %}
+    </div>
+  {% endif %}
+
   <div class="totals-box">
     <div class="totals-row">
       <span>Subtotal</span>
@@ -119,12 +130,23 @@
       <span>Tax / GST ({{ "%.2f"|format(cart_summary.tax_percent) }}%)</span>
       <span>{{ cart_summary.tax_amount | inr }}</span>
     </div>
+    {% if cart_summary.platform_fee > 0 %}
+      <div class="totals-row">
+        <span>Platform fee (online orders)</span>
+        <span>{{ cart_summary.platform_fee | inr }}</span>
+      </div>
+    {% endif %}
+    <div class="totals-row">
+      <span>Delivery fee (if Home Delivery)</span>
+      <span>{{ 'Free' if cart_summary.free_delivery_unlocked or cart_summary.delivery_fee == 0 else (cart_summary.delivery_fee | inr) }}</span>
+    </div>
     <div class="totals-row grand">
-      <span>Estimated Total</span>
-      <span>{{ cart_summary.total | inr }}</span>
+      <span>Estimated Total (Delivery)</span>
+      <span>{{ cart_summary.delivery_total | inr }}</span>
     </div>
     <div class="muted" style="font-size:0.8rem;">
-      Final prices, offers, and GST are verified on the server when you place the order.
+      Pickup total: <strong>{{ cart_summary.pickup_total | inr }}</strong> (no delivery fee).
+      Final prices, offers, fees, and GST are verified on the server when you place the order.
     </div>
   </div>
 

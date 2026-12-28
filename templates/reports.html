@@ -50,6 +50,21 @@
   </div>
 </div>
 
+<div class="kpi-grid" style="margin-top:-4px;">
+  <div class="kpi">
+    <div class="kpi-label">Platform Fees Collected</div>
+    <div class="kpi-val">{{ fee_totals.platform_fees|inr }}</div>
+  </div>
+  <div class="kpi">
+    <div class="kpi-label">Delivery Fees Collected</div>
+    <div class="kpi-val">{{ fee_totals.delivery_fees|inr }}</div>
+  </div>
+  <div class="kpi">
+    <div class="kpi-label">Grand Total Collected (incl. Fees &amp; GST)</div>
+    <div class="kpi-val">{{ fee_totals.grand_total_collected|inr }}</div>
+  </div>
+</div>
+
 <!-- Graphs -->
 <div class="charts-grid">
   <div class="card chart-card wide">

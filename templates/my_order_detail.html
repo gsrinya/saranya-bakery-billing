@@ -23,7 +23,7 @@
     {% set steps = ('new', 'preparing', 'ready', 'delivered') %}
     {% if bill.order_status == 'cancelled' %}
       <div class="flash error" style="font-size:0.9rem;">
-        Order cancelled{% if bill.void_reason %}: {{ bill.void_reason }}{% endif %}.
+        Order cancelled{% if bill.cancelled_by == 'customer' %} by you{% elif bill.cancelled_by == 'owner' %} by the bakery{% endif %}{% if bill.void_reason %}: {{ bill.void_reason }}{% endif %}.
       </div>
     {% else %}
       {% set cur_idx = steps.index(bill.order_status) if bill.order_status in steps else 0 %}
@@ -52,6 +52,20 @@
       ({{ 'Razorpay' if bill.payment_method == 'razorpay' else 'Cash on pickup' if bill.payment_method == 'cash_on_pickup' else 'Cash' }})
     </span>
   </div>
+  {% if bill.is_preorder and bill.scheduled_for %}
+    <div class="flash info" style="font-size:0.9rem;">
+      <strong>Event Pre-Order</strong> · Scheduled for <strong>{{ bill.scheduled_for|replace('T', ' ') }}</strong>
+    </div>
+  {% endif %}
+  {% if bill.refund_status == 'pending' %}
+    <div class="flash info" style="font-size:0.9rem;">
+      <strong>Refund Pending:</strong> {{ bill.refund_due_amount | inr }} is recorded as refund due. Our bakery team will process it manually.
+    </div>
+  {% elif bill.refund_status == 'completed' %}
+    <div class="flash success" style="font-size:0.9rem;">
+      <strong>Refund Completed:</strong> {{ bill.refund_due_amount | inr }}{% if bill.refund_completed_at %} on {{ bill.refund_completed_at[:16]|replace('T', ' ') }}{% endif %}.
+    </div>
+  {% endif %}
   {% if bill.delivery_address %}
     <div style="font-size:0.88rem; margin-bottom:8px;"><strong>Delivery address:</strong> {{ bill.delivery_address }}</div>
   {% endif %}
@@ -136,11 +150,42 @@
     {% endif %}
     <div class="totals-row"><span>Taxable amount</span><span>{{ bill.taxable_amount | inr }}</span></div>
     <div class="totals-row"><span>Tax / GST ({{ "%.2f"|format(bill.tax_percent) }}%)</span><span>{{ bill.tax_amount | inr }}</span></div>
+    {% if bill.platform_fee and bill.platform_fee > 0 %}
+      <div class="totals-row"><span>Platform fee</span><span>{{ bill.platform_fee | inr }}</span></div>
+    {% endif %}
+    {% if bill.delivery_fee and bill.delivery_fee > 0 %}
+      <div class="totals-row"><span>Delivery fee</span><span>{{ bill.delivery_fee | inr }}</span></div>
+    {% elif bill.order_source == 'online' and bill.fulfillment_type == 'delivery' %}
+      <div class="totals-row gain"><span>Delivery fee</span><span>Free</span></div>
+    {% endif %}
     <div class="totals-row grand"><span>Grand Total</span><span>{{ bill.total | inr }}</span></div>
   </div>
 
   <div class="receipt-foot">Thank you for ordering from {{ bakery_name }}!</div>
 </article>
+
+{% if can_cancel_order %}
+<div class="card no-print" style="max-width:620px; margin:14px auto 0;">
+  <strong>Need to cancel?</strong>
+  <p class="muted" style="font-size:0.86rem; margin:4px 0 10px;">
+    You can cancel online before preparation starts. Stock will be restored immediately{% if bill.payment_status == 'paid' %}, and your refund of {{ bill.total | inr }} will be marked pending for manual processing{% endif %}.
+  </p>
+  <form method="post" action="{{ url_for('customer_cancel_order', bill_id=bill.id) }}" class="form-stack" data-confirm="Cancel Order #{{ bill.id }}? This cannot be undone.">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label class="field">
+      Reason (optional)
+      <input type="text" name="reason" maxlength="200" placeholder="e.g. Change of plans">
+    </label>
+    <button type="submit" class="btn-danger btn-sm" style="align-self:flex-start;">Cancel Order</button>
+  </form>
+</div>
+{% elif bill.order_source == 'online' and bill.status == 'active' and bill.order_status in ('preparing', 'ready') %}
+<div class="card no-print" style="max-width:620px; margin:14px auto 0; background:#f8f9fb;">
+  <div class="muted" style="font-size:0.86rem;">
+    Preparation has already started, so this order can no longer be cancelled online. Please contact the bakery if you need help.
+  </div>
+</div>
+{% endif %}
 
 {% if can_pay_razorpay and razorpay_ready %}
 <script src="https://checkout.razorpay.com/v1/checkout.js"></script>

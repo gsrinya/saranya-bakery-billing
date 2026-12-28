@@ -111,6 +111,23 @@
       <span>Tax / GST ({{ "%.2f"|format(bill.tax_percent) }}%)</span>
       <span>{{ bill.tax_amount|inr }}</span>
     </div>
+    {% if bill.platform_fee and bill.platform_fee > 0 %}
+    <div class="totals-row">
+      <span>Platform fee</span>
+      <span>{{ bill.platform_fee|inr }}</span>
+    </div>
+    {% endif %}
+    {% if bill.delivery_fee and bill.delivery_fee > 0 %}
+    <div class="totals-row">
+      <span>Delivery fee</span>
+      <span>{{ bill.delivery_fee|inr }}</span>
+    </div>
+    {% elif bill.order_source == 'online' and bill.fulfillment_type == 'delivery' %}
+    <div class="totals-row gain">
+      <span>Delivery fee</span>
+      <span>Free</span>
+    </div>
+    {% endif %}
     <div class="totals-row grand">
       <span>Grand Total</span>
       <span>{{ bill.total|inr }}</span>
@@ -140,14 +157,24 @@
       ({{ 'Razorpay' if bill.payment_method == 'razorpay' else 'Cash on pickup' if bill.payment_method == 'cash_on_pickup' else 'Cash' }})
       {% if bill.razorpay_payment_id %}<span class="muted"> · Ref: {{ bill.razorpay_payment_id }}</span>{% endif %}
     </div>
+    {% if bill.is_preorder and bill.scheduled_for %}
+      <div><strong>Event Pre-Order For:</strong> <span class="badge badge-lunar">{{ bill.scheduled_for|replace('T', ' ') }}</span></div>
+    {% endif %}
+    {% if bill.cancelled_by %}
+      <div><strong>Cancelled by:</strong> {{ bill.cancelled_by|title }}</div>
+    {% endif %}
     {% if bill.delivery_phone %}<div><strong>Contact phone:</strong> {{ bill.delivery_phone }}</div>{% endif %}
     {% if bill.delivery_address %}<div><strong>Delivery address:</strong> {{ bill.delivery_address }}</div>{% endif %}
     {% if bill.order_notes %}<div><strong>Customer notes:</strong> {{ bill.order_notes }}</div>{% endif %}
-    {% if bill.status == 'voided' and bill.payment_status == 'paid' %}
+    {% if bill.refund_status == 'pending' %}
+      <div class="loss" style="margin-top:4px;"><strong>Refund Due: {{ bill.refund_due_amount|inr }}</strong> — handle refund manually and mark done below.</div>
+    {% elif bill.refund_status == 'completed' %}
+      <div class="gain" style="margin-top:4px;"><strong>Refund Completed: {{ bill.refund_due_amount|inr }}</strong>{% if bill.refund_completed_at %} on {{ bill.refund_completed_at[:16]|replace('T', ' ') }}{% endif %}.</div>
+    {% elif bill.status == 'voided' and bill.payment_status == 'paid' %}
       <div class="loss" style="margin-top:4px;">Payment was received earlier — handle refund manually if needed.</div>
     {% endif %}
   </div>
-  {% if allowed_next or (bill.status == 'active' and bill.payment_method == 'cash_on_pickup' and bill.payment_status != 'paid') %}
+  {% if allowed_next or bill.refund_status == 'pending' or (bill.status == 'active' and bill.payment_method == 'cash_on_pickup' and bill.payment_status != 'paid') %}
   <div class="actions">
     {% for nxt in allowed_next %}
       {% if nxt == 'cancelled' %}
@@ -171,6 +198,13 @@
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <input type="hidden" name="next" value="{{ url_for('view_bill', bill_id=bill.id) }}">
         <button type="submit" class="btn-secondary btn-sm">Mark Paid (Cash)</button>
+      </form>
+    {% endif %}
+    {% if bill.refund_status == 'pending' %}
+      <form method="post" action="{{ url_for('mark_order_refund_done', bill_id=bill.id) }}" class="inline-form" data-confirm="Mark refund of {{ bill.refund_due_amount|inr }} completed for Order #{{ bill.id }}?">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <input type="hidden" name="next" value="{{ url_for('view_bill', bill_id=bill.id) }}">
+        <button type="submit" class="btn-secondary btn-sm">Mark Refund Done</button>
       </form>
     {% endif %}
   </div>

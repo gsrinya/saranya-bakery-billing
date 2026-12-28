@@ -13,6 +13,22 @@
   </div>
 </div>
 
+{% if unread_notifications %}
+<div class="card" style="background:#e7f6ec; border-color:#7cc496;">
+  <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:6px;">
+    <strong class="gain">Restock Alerts ({{ unread_notifications|length }})</strong>
+    <form method="post" action="{{ url_for('mark_notifications_read') }}" style="margin:0;">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="next" value="{{ url_for('customer_account') }}">
+      <button type="submit" class="btn-secondary btn-sm">Dismiss all</button>
+    </form>
+  </div>
+  {% for n in unread_notifications %}
+    <div style="font-size:0.9rem; padding:3px 0;">&#128276; {{ n.message }}</div>
+  {% endfor %}
+</div>
+{% endif %}
+
 <div class="card">
   <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:12px;">
     <div>

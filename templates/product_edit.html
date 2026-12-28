@@ -8,7 +8,7 @@
 
 <div class="card" style="max-width: 560px;">
   <p class="muted" style="margin-top:0;">Changing name, cost, or price only affects future bills and waste entries. Old bills and reports stay unchanged.</p>
-  <form method="post" class="form-stack">
+  <form method="post" enctype="multipart/form-data" class="form-stack">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <input type="hidden" name="seen_stock" value="{{ seen_stock if seen_stock is defined else product.stock }}">
     <label class="field">
@@ -65,6 +65,31 @@
         Available to (optional)
         <input type="date" name="available_to" value="{{ product.available_to or '' }}">
       </label>
+    </div>
+    <label class="field">
+      Short description (shown to customers, optional)
+      <input type="text" name="description" maxlength="240" value="{{ product.description or '' }}" placeholder="e.g. Flaky golden puff with spiced veg filling">
+    </label>
+    <div>
+      <strong style="display:block; margin-bottom:6px; font-size:0.9rem;">Product photo (JPG/PNG/WebP, max 2 MB)</strong>
+      {% set p_img_url = product_image_url(product.name, product.image_path) %}
+      {% if product.image_path %}
+        <div style="display:flex; align-items:center; gap:12px; margin-bottom:8px; flex-wrap:wrap;">
+          <img src="{{ url_for('serve_product_image', filename=product.image_path) }}" alt="{{ product.name }}" style="width:88px; height:88px; object-fit:cover; border-radius:8px; border:1px solid var(--border);">
+          <label style="display:inline-flex; align-items:center; gap:6px; font-size:0.88rem; cursor:pointer;">
+            <input type="checkbox" name="remove_image" value="1" style="width:18px; height:18px;">
+            Remove current photo
+          </label>
+        </div>
+      {% elif p_img_url %}
+        <div style="display:flex; align-items:center; gap:12px; margin-bottom:8px; flex-wrap:wrap;">
+          <img src="{{ p_img_url }}" alt="{{ product.name }}" style="width:88px; height:88px; object-fit:cover; border-radius:8px; border:1px solid var(--border);">
+          <span class="muted" style="font-size:0.84rem;">Built-in bakery photo. Upload your own below anytime to replace it.</span>
+        </div>
+      {% else %}
+        <div class="muted" style="font-size:0.84rem; margin-bottom:6px;">No photo uploaded yet — storefront shows a labelled placeholder.</div>
+      {% endif %}
+      <input type="file" name="image" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" style="padding:8px;">
     </div>
     <div class="actions">
       <button type="submit">Save changes</button>

@@ -39,8 +39,28 @@
         <div class="totals-row gain"><span>Offer savings</span><span>−{{ cart_summary.offer_saving | inr }}</span></div>
       {% endif %}
       <div class="totals-row"><span>Tax / GST ({{ "%.2f"|format(cart_summary.tax_percent) }}%)</span><span>{{ cart_summary.tax_amount | inr }}</span></div>
-      <div class="totals-row grand"><span>Total Payable</span><span>{{ cart_summary.total | inr }}</span></div>
+      {% if cart_summary.platform_fee > 0 %}
+        <div class="totals-row"><span>Platform fee (online orders)</span><span>{{ cart_summary.platform_fee | inr }}</span></div>
+      {% endif %}
+      <div class="totals-row" id="co-deliv-row">
+        <span>Delivery fee</span>
+        <span id="co-deliv-val">{{ 'Free' if form.fulfillment_type != 'delivery' or cart_summary.delivery_fee == 0 else (cart_summary.delivery_fee | inr) }}</span>
+      </div>
+      <div class="totals-row grand">
+        <span>Total Payable</span>
+        <span id="co-grand-val">{{ (cart_summary.delivery_total if form.fulfillment_type == 'delivery' else cart_summary.pickup_total) | inr }}</span>
+      </div>
     </div>
+    {% if cart_summary.free_delivery_min > 0 %}
+      <div class="flash {{ 'success' if cart_summary.free_delivery_unlocked else 'info' }}" style="font-size:0.84rem; margin-top:10px;">
+        {% if cart_summary.free_delivery_unlocked %}
+          <strong>Free delivery unlocked!</strong>
+        {% else %}
+          Add <strong>{{ cart_summary.amount_to_free_delivery | inr }}</strong> more for <strong>free delivery</strong>!
+          Orders below {{ cart_summary.free_delivery_min | inr }} are still delivered with a {{ cart_summary.base_delivery_fee | inr }} delivery fee.
+        {% endif %}
+      </div>
+    {% endif %}
     <p class="muted" style="font-size:0.82rem; margin-bottom:0;">
       Loyalty status: <span class="badge {{ customer.badge_class }}">{{ customer.badge_label }}</span>.
       All prices and stock are verified on the server when placing your order.
@@ -76,6 +96,22 @@
         <input type="text" name="order_notes" value="{{ form.order_notes }}" maxlength="300" placeholder="e.g. Pack separately, birthday message">
       </label>
 
+      <div style="border:1px solid var(--border); border-radius:10px; padding:12px; background:#faf9ff;">
+        <label style="display:flex; align-items:center; gap:10px; font-weight:600; cursor:pointer; margin:0;">
+          <input type="checkbox" name="is_preorder" id="is_preorder" value="1" {% if form.is_preorder == '1' %}checked{% endif %} style="width:18px; height:18px;">
+          Schedule as an Event Pre-Order
+        </label>
+        <div class="muted" style="font-size:0.8rem; margin:4px 0 0 28px;">
+          Requires at least {{ preorder_notice_hours }} hour{{ '' if preorder_notice_hours == 1 else 's' }}' advance notice.
+        </div>
+        <div id="preorder-wrap" style="margin-top:10px; display:none;">
+          <label class="field" style="margin-bottom:0;">
+            Event Date &amp; Time
+            <input type="datetime-local" name="scheduled_for" id="scheduled_for" value="{{ form.scheduled_for }}" min="{{ min_preorder_str }}">
+          </label>
+        </div>
+      </div>
+
       <label class="field">
         Payment Method
         <select name="payment_method" id="payment_method">
@@ -88,8 +124,8 @@
         Card and UPI PIN details are never stored on this server. Choosing Razorpay creates an <strong>unpaid</strong> order first and opens Razorpay Test Mode after you place the order; it is marked paid only after server signature verification.
       </div>
 
-      <button type="submit" class="mobile-full" {% if cart_summary.has_stock_issue %}disabled{% endif %}>
-        Place Order ({{ cart_summary.total | inr }})
+      <button type="submit" id="co-submit-btn" class="mobile-full" {% if cart_summary.has_stock_issue %}disabled{% endif %}>
+        Place Order ({{ (cart_summary.delivery_total if form.fulfillment_type == 'delivery' else cart_summary.pickup_total) | inr }})
       </button>
     </form>
   </div>
@@ -101,6 +137,12 @@
   const pay = document.getElementById("payment_method");
   const addrWrap = document.getElementById("address-wrap");
   if (!ful || !pay || !addrWrap) return;
+  const delivValEl = document.getElementById("co-deliv-val");
+  const grandValEl = document.getElementById("co-grand-val");
+  const submitBtn = document.getElementById("co-submit-btn");
+  const pickupTotalFmt = {{ (cart_summary.pickup_total | inr)|tojson }};
+  const delivTotalFmt = {{ (cart_summary.delivery_total | inr)|tojson }};
+  const delivFeeFmt = {{ ('Free' if cart_summary.delivery_fee == 0 else (cart_summary.delivery_fee | inr))|tojson }};
   const sync = () => {
     const isDeliv = ful.value === "delivery";
     addrWrap.style.display = isDeliv ? "flex" : "none";
@@ -109,9 +151,24 @@
       cashOpt.disabled = isDeliv;
       if (isDeliv && pay.value === "cash_on_pickup") pay.value = "razorpay";
     }
+    if (delivValEl) delivValEl.textContent = isDeliv ? delivFeeFmt : "₹0.00 (Pickup)";
+    if (grandValEl) grandValEl.textContent = isDeliv ? delivTotalFmt : pickupTotalFmt;
+    if (submitBtn) submitBtn.textContent = `Place Order (${isDeliv ? delivTotalFmt : pickupTotalFmt})`;
   };
   ful.addEventListener("change", sync);
   sync();
+  const preChk = document.getElementById("is_preorder");
+  const preWrap = document.getElementById("preorder-wrap");
+  const preInput = document.getElementById("scheduled_for");
+  if (preChk && preWrap && preInput) {
+    const syncPre = () => {
+      const on = preChk.checked;
+      preWrap.style.display = on ? "block" : "none";
+      preInput.required = on;
+    };
+    preChk.addEventListener("change", syncPre);
+    syncPre();
+  }
 })();
 </script>
 {% endblock %}

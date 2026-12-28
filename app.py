@@ -23,6 +23,7 @@ from flask import (
     redirect,
     render_template,
     request,
+    send_from_directory,
     session,
     url_for,
 )
@@ -135,9 +136,43 @@ CREATE TABLE IF NOT EXISTS products (
     stock INTEGER NOT NULL CHECK (stock >= 0),
     dietary_type TEXT NOT NULL DEFAULT 'standard' CHECK (dietary_type IN ('standard', 'eggless', 'egg')),
     menu_group TEXT NOT NULL DEFAULT 'for_1' CHECK (menu_group IN ('for_1', 'for_2', 'parties', 'house_parties', 'other_events')),
+    description TEXT,
+    image_path TEXT,
     festival_key TEXT,
     available_from TEXT,
     available_to TEXT
+);
+
+CREATE TABLE IF NOT EXISTS wishlists (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    customer_id INTEGER NOT NULL,
+    product_id INTEGER NOT NULL,
+    created_at TEXT NOT NULL,
+    UNIQUE(customer_id, product_id),
+    FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE CASCADE,
+    FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS stock_reminders (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    customer_id INTEGER NOT NULL,
+    product_id INTEGER NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'sent')),
+    created_at TEXT NOT NULL,
+    sent_at TEXT,
+    FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE CASCADE,
+    FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS customer_notifications (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    customer_id INTEGER NOT NULL,
+    product_id INTEGER,
+    message TEXT NOT NULL,
+    is_read INTEGER NOT NULL DEFAULT 0 CHECK (is_read IN (0, 1)),
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE CASCADE,
+    FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE SET NULL
 );
 
 CREATE TABLE IF NOT EXISTS combos (
@@ -211,6 +246,10 @@ CREATE TABLE IF NOT EXISTS settings (
     allow_offer_stacking INTEGER NOT NULL DEFAULT 0 CHECK (allow_offer_stacking IN (0, 1)),
     star_plan_price REAL NOT NULL DEFAULT 499.0 CHECK (star_plan_price >= 0),
     star_plan_days INTEGER NOT NULL DEFAULT 365 CHECK (star_plan_days >= 1),
+    preorder_notice_hours INTEGER NOT NULL DEFAULT 24 CHECK (preorder_notice_hours >= 0 AND preorder_notice_hours <= 720),
+    platform_fee REAL NOT NULL DEFAULT 5.0 CHECK (platform_fee >= 0),
+    delivery_fee REAL NOT NULL DEFAULT 30.0 CHECK (delivery_fee >= 0),
+    free_delivery_min REAL NOT NULL DEFAULT 499.0 CHECK (free_delivery_min >= 0),
     updated_at TEXT NOT NULL
 );
 
@@ -287,6 +326,14 @@ CREATE TABLE IF NOT EXISTS bills (
     stock_deducted INTEGER NOT NULL DEFAULT 1 CHECK (stock_deducted IN (0, 1)),
     approved_at TEXT,
     rejection_reason TEXT,
+    is_preorder INTEGER NOT NULL DEFAULT 0 CHECK (is_preorder IN (0, 1)),
+    scheduled_for TEXT,
+    refund_due_amount REAL NOT NULL DEFAULT 0 CHECK (refund_due_amount >= 0),
+    refund_status TEXT NOT NULL DEFAULT 'none' CHECK (refund_status IN ('none', 'pending', 'completed')),
+    cancelled_by TEXT,
+    refund_completed_at TEXT,
+    platform_fee REAL NOT NULL DEFAULT 0 CHECK (platform_fee >= 0),
+    delivery_fee REAL NOT NULL DEFAULT 0 CHECK (delivery_fee >= 0),
     created_at TEXT NOT NULL,
     FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE SET NULL
 );
@@ -511,8 +558,57 @@ def parse_iso_day(raw: str | None) -> tuple[str, bool]:
     return parsed.isoformat(), True
 
 
+def parse_preorder_datetime(raw: str | None) -> tuple[str | None, datetime | None]:
+    """Parse an HTML datetime-local value (YYYY-MM-DDTHH:MM) into (normalized_str, datetime)."""
+    if not raw:
+        return None, None
+    text = raw.strip().replace(" ", "T")
+    for fmt in ("%Y-%m-%dT%H:%M", "%Y-%m-%dT%H:%M:%S"):
+        try:
+            dt = datetime.strptime(text, fmt)
+            return dt.strftime("%Y-%m-%dT%H:%M"), dt
+        except ValueError:
+            continue
+    return None, None
+
+
+def compute_online_charges(
+    post_offer_amount: Decimal,
+    fulfillment_type: str,
+    settings: dict,
+) -> dict:
+    """Compute server-side online platform & delivery fees (in-store always ₹0)."""
+    base_platform = to_money(settings.get("platform_fee", 5.0))
+    base_delivery = to_money(settings.get("delivery_fee", 30.0))
+    free_min = to_money(settings.get("free_delivery_min", 499.0))
+    amt = to_money(post_offer_amount)
+    if fulfillment_type == "in_store" or amt <= ZERO:
+        return {
+            "platform_fee": ZERO,
+            "delivery_fee": ZERO,
+            "base_delivery_fee": base_delivery,
+            "free_delivery_min": free_min,
+            "amount_to_free_delivery": free_min if amt <= ZERO else ZERO,
+            "free_delivery_unlocked": False,
+        }
+    unlocked = amt >= free_min
+    to_free = ZERO if unlocked else to_money(free_min - amt)
+    deliv_fee = ZERO
+    if fulfillment_type == "delivery":
+        deliv_fee = ZERO if unlocked else base_delivery
+    return {
+        "platform_fee": base_platform,
+        "delivery_fee": deliv_fee,
+        "base_delivery_fee": base_delivery,
+        "free_delivery_min": free_min,
+        "amount_to_free_delivery": to_free,
+        "free_delivery_unlocked": unlocked,
+    }
+
+
 def build_plain_text_receipt(bill, items, bakery_name: str, bakery_caption: str) -> str:
     """Build a customer-safe plain-text receipt (never includes cost or profit)."""
+    bill_keys = set(bill.keys()) if hasattr(bill, "keys") else set()
     lines = [
         bakery_name,
         bakery_caption,
@@ -524,6 +620,12 @@ def build_plain_text_receipt(bill, items, bakery_name: str, bakery_caption: str)
         f"Order Status: {ORDER_STATUS_LABELS.get(bill['order_status'], bill['order_status'])}",
         f"Payment: {PAYMENT_STATUS_LABELS.get(bill['payment_status'], bill['payment_status'])}",
     ]
+    if "is_preorder" in bill_keys and bill["is_preorder"] and bill["scheduled_for"]:
+        lines.append(f"Event Pre-Order For: {str(bill['scheduled_for']).replace('T', ' ')}")
+    if "refund_status" in bill_keys and bill["refund_status"] in ("pending", "completed"):
+        lines.append(
+            f"Refund ({bill['refund_status'].title()}): {format_inr(bill['refund_due_amount'] or 0)}"
+        )
     if bill["delivery_address"]:
         lines.append(f"Delivery Address: {bill['delivery_address']}")
     if bill["razorpay_payment_id"]:
@@ -546,6 +648,12 @@ def build_plain_text_receipt(bill, items, bakery_name: str, bakery_caption: str)
     if float(bill["discount_amount"]) > 0:
         lines.append(f"Discount: -{format_inr(bill['discount_amount'])}")
     lines.append(f"Tax / GST ({float(bill['tax_percent']):.2f}%): {format_inr(bill['tax_amount'])}")
+    if "platform_fee" in bill_keys and float(bill["platform_fee"] or 0) > 0:
+        lines.append(f"Platform Fee: {format_inr(bill['platform_fee'])}")
+    if "delivery_fee" in bill_keys and float(bill["delivery_fee"] or 0) > 0:
+        lines.append(f"Delivery Fee: {format_inr(bill['delivery_fee'])}")
+    elif bill["fulfillment_type"] == "delivery":
+        lines.append("Delivery Fee: Free")
     lines.append(f"GRAND TOTAL: {format_inr(bill['total'])}")
     lines.append("")
     lines.append(f"Thank you for ordering from {bakery_name}!")
@@ -573,8 +681,15 @@ def build_whatsapp_share_url(bill, items, bakery_name: str, phone: str | None) -
         summary += f"\nOffer Saving: −{format_inr(bill['offer_saving'])}"
     if float(bill["discount_amount"]) > 0:
         summary += f"\nDiscount: −{format_inr(bill['discount_amount'])}"
+    bill_keys_wa = set(bill.keys()) if hasattr(bill, "keys") else set()
+    summary += f"\nGST ({float(bill['tax_percent']):.2f}%): {format_inr(bill['tax_amount'])}"
+    if "platform_fee" in bill_keys_wa and float(bill["platform_fee"] or 0) > 0:
+        summary += f"\nPlatform Fee: {format_inr(bill['platform_fee'])}"
+    if "delivery_fee" in bill_keys_wa and float(bill["delivery_fee"] or 0) > 0:
+        summary += f"\nDelivery Fee: {format_inr(bill['delivery_fee'])}"
+    elif bill["fulfillment_type"] == "delivery":
+        summary += "\nDelivery Fee: Free"
     summary += (
-        f"\nGST ({float(bill['tax_percent']):.2f}%): {format_inr(bill['tax_amount'])}"
         f"\n*Grand Total: {format_inr(bill['total'])}*"
         f"\n\nThank you for visiting {bakery_name}!"
     )
@@ -630,13 +745,122 @@ CUSTOMER_ONLY_PREFIXES = (
     "/checkout",
     "/my-orders",
     "/customer/account",
+    "/wishlist",
+    "/notifications",
     "/cart/add",
     "/cart/update",
     "/cart/remove",
     "/cart/clear",
     "/cart/combo",
+    "/cart/api",
     "/bulk-orders/request",
 )
+
+MAX_IMAGE_BYTES = 2 * 1024 * 1024
+ALLOWED_IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp"}
+SAFE_IMAGE_NAME_RE = re.compile(r"^[a-f0-9]{32}\.(jpg|jpeg|png|webp)$")
+
+DEFAULT_PRODUCT_IMAGES = {
+    "veg puff": "veg-puff.jpg",
+    "paneer roll": "paneer-roll.jpg",
+    "masala bun": "masala-bun.jpg",
+    "milk bread": "milk-bread.jpg",
+    "chocolate pastry": "chocolate-pastry.jpg",
+    "honey cake slice": "honey-cake.jpg",
+    "butter croissant": "butter-croissant.jpg",
+    "almond cookies (250g)": "almond-cookies.jpg",
+    "coconut biscuit pack": "coconut-biscuit.jpg",
+    "pineapple cake (500g)": "pineapple-cake.jpg",
+    "sweet pongal cup": "sweet-pongal.jpg",
+    "date & walnut cake (250g)": "date-walnut-cake.jpg",
+    "rich plum cake (500g)": "rich-plum-cake.jpg",
+}
+
+
+def resolve_product_image_url(name: str | None, image_path: str | None) -> str | None:
+    """Return owner-uploaded image URL first, else matching built-in studio photo if present."""
+    if image_path and SAFE_IMAGE_NAME_RE.match(image_path):
+        return url_for("serve_product_image", filename=image_path)
+    key = (name or "").strip().lower()
+    fname = DEFAULT_PRODUCT_IMAGES.get(key)
+    if fname:
+        full_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "product_images", fname)
+        if os.path.isfile(full_path):
+            return url_for("static", filename=f"product_images/{fname}")
+    return None
+
+
+def product_upload_dir(db_path: str) -> str:
+    parent = os.path.dirname(os.path.abspath(db_path))
+    return os.path.join(parent, "uploads", "products")
+
+
+def _detect_image_magic(head: bytes) -> str | None:
+    if head.startswith(b"\xff\xd8\xff"):
+        return ".jpg"
+    if head.startswith(b"\x89PNG\r\n\x1a\n"):
+        return ".png"
+    if len(head) >= 12 and head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+        return ".webp"
+    return None
+
+
+def validate_and_save_product_image(file_storage, db_path: str) -> tuple[str | None, str | None]:
+    """Safely validate extension, magic bytes, and <=2MB size; save with random UUID filename."""
+    if not file_storage or not getattr(file_storage, "filename", ""):
+        return None, None
+    orig_ext = os.path.splitext(file_storage.filename)[1].lower()
+    if orig_ext not in ALLOWED_IMAGE_EXTS:
+        return None, "Photo must be a JPG, PNG, or WebP image."
+    data = file_storage.read(MAX_IMAGE_BYTES + 1)
+    if not data:
+        return None, "Uploaded image file is empty."
+    if len(data) > MAX_IMAGE_BYTES:
+        return None, "Photo must be 2 MB or smaller."
+    real_ext = _detect_image_magic(data[:16])
+    if not real_ext:
+        return None, "File contents do not match a valid JPG, PNG, or WebP image."
+    save_ext = ".jpg" if orig_ext == ".jpeg" and real_ext == ".jpg" else real_ext
+    filename = f"{secrets.token_hex(16)}{save_ext}"
+    folder = product_upload_dir(db_path)
+    os.makedirs(folder, exist_ok=True)
+    with open(os.path.join(folder, filename), "wb") as fh:
+        fh.write(data)
+    return filename, None
+
+
+def remove_product_image_file(db_path: str, filename: str | None) -> None:
+    if not filename or not SAFE_IMAGE_NAME_RE.match(filename):
+        return
+    path = os.path.join(product_upload_dir(db_path), filename)
+    try:
+        if os.path.isfile(path):
+            os.remove(path)
+    except OSError:
+        pass
+
+
+def notify_restocked_product(con: sqlite3.Connection, pid: int, product_name: str) -> int:
+    """Trigger one-time in-app notifications for customers waiting on an out-of-stock item."""
+    pending = con.execute(
+        "SELECT id, customer_id FROM stock_reminders WHERE product_id=? AND status='pending'",
+        (pid,),
+    ).fetchall()
+    if not pending:
+        return 0
+    now_iso = datetime.now().isoformat(timespec="seconds")
+    msg = f"'{product_name}' is back in stock! Order now while fresh."
+    for rem in pending:
+        con.execute(
+            "UPDATE stock_reminders SET status='sent', sent_at=? WHERE id=? AND status='pending'",
+            (now_iso, rem["id"]),
+        )
+        con.execute(
+            "INSERT INTO customer_notifications(customer_id, product_id, message, is_read, created_at) "
+            "VALUES(?, ?, ?, 0, ?)",
+            (rem["customer_id"], pid, msg, now_iso),
+        )
+    return len(pending)
 
 
 def is_safe_internal_path(target: str | None) -> bool:
@@ -909,6 +1133,7 @@ def create_app() -> Flask:
     application.config["ONLINE_TAX_PERCENT"] = tax_env
 
     application.jinja_env.filters["inr"] = format_inr
+    application.jinja_env.globals["product_image_url"] = resolve_product_image_url
 
     def ensure_schema_upgrades(con: sqlite3.Connection) -> None:
         user_cols = {r[1] for r in con.execute("PRAGMA table_info(users)").fetchall()}
@@ -1041,6 +1266,37 @@ def create_app() -> Flask:
             con.execute("ALTER TABLE bills ADD COLUMN approved_at TEXT")
         if "rejection_reason" not in bill_cols:
             con.execute("ALTER TABLE bills ADD COLUMN rejection_reason TEXT")
+        if "is_preorder" not in bill_cols:
+            con.execute(
+                "ALTER TABLE bills ADD COLUMN is_preorder INTEGER NOT NULL DEFAULT 0 "
+                "CHECK (is_preorder IN (0, 1))"
+            )
+        if "scheduled_for" not in bill_cols:
+            con.execute("ALTER TABLE bills ADD COLUMN scheduled_for TEXT")
+        if "refund_due_amount" not in bill_cols:
+            con.execute(
+                "ALTER TABLE bills ADD COLUMN refund_due_amount REAL NOT NULL DEFAULT 0 "
+                "CHECK (refund_due_amount >= 0)"
+            )
+        if "refund_status" not in bill_cols:
+            con.execute(
+                "ALTER TABLE bills ADD COLUMN refund_status TEXT NOT NULL DEFAULT 'none' "
+                "CHECK (refund_status IN ('none', 'pending', 'completed'))"
+            )
+        if "cancelled_by" not in bill_cols:
+            con.execute("ALTER TABLE bills ADD COLUMN cancelled_by TEXT")
+        if "refund_completed_at" not in bill_cols:
+            con.execute("ALTER TABLE bills ADD COLUMN refund_completed_at TEXT")
+        if "platform_fee" not in bill_cols:
+            con.execute(
+                "ALTER TABLE bills ADD COLUMN platform_fee REAL NOT NULL DEFAULT 0 "
+                "CHECK (platform_fee >= 0)"
+            )
+        if "delivery_fee" not in bill_cols:
+            con.execute(
+                "ALTER TABLE bills ADD COLUMN delivery_fee REAL NOT NULL DEFAULT 0 "
+                "CHECK (delivery_fee >= 0)"
+            )
         con.execute(
             "CREATE INDEX IF NOT EXISTS idx_bills_customer_id ON bills(customer_id)"
         )
@@ -1067,6 +1323,14 @@ def create_app() -> Flask:
             con.execute(
                 "ALTER TABLE products ADD COLUMN menu_group TEXT NOT NULL DEFAULT 'for_1'"
             )
+        if "description" not in prod_cols:
+            con.execute("ALTER TABLE products ADD COLUMN description TEXT")
+        if "image_path" not in prod_cols:
+            con.execute("ALTER TABLE products ADD COLUMN image_path TEXT")
+        con.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_stock_reminders_pending_unique "
+            "ON stock_reminders(customer_id, product_id) WHERE status = 'pending'"
+        )
         if "festival_key" not in prod_cols:
             con.execute("ALTER TABLE products ADD COLUMN festival_key TEXT")
         if "available_from" not in prod_cols:
@@ -1098,6 +1362,26 @@ def create_app() -> Flask:
         if "star_plan_days" not in setting_cols:
             con.execute(
                 "ALTER TABLE settings ADD COLUMN star_plan_days INTEGER NOT NULL DEFAULT 365"
+            )
+        if "preorder_notice_hours" not in setting_cols:
+            con.execute(
+                "ALTER TABLE settings ADD COLUMN preorder_notice_hours INTEGER NOT NULL DEFAULT 24 "
+                "CHECK (preorder_notice_hours >= 0 AND preorder_notice_hours <= 720)"
+            )
+        if "platform_fee" not in setting_cols:
+            con.execute(
+                "ALTER TABLE settings ADD COLUMN platform_fee REAL NOT NULL DEFAULT 5.0 "
+                "CHECK (platform_fee >= 0)"
+            )
+        if "delivery_fee" not in setting_cols:
+            con.execute(
+                "ALTER TABLE settings ADD COLUMN delivery_fee REAL NOT NULL DEFAULT 30.0 "
+                "CHECK (delivery_fee >= 0)"
+            )
+        if "free_delivery_min" not in setting_cols:
+            con.execute(
+                "ALTER TABLE settings ADD COLUMN free_delivery_min REAL NOT NULL DEFAULT 499.0 "
+                "CHECK (free_delivery_min >= 0)"
             )
 
         fest_cols = {r[1] for r in con.execute("PRAGMA table_info(festival_dates)").fetchall()}
@@ -1450,6 +1734,15 @@ def create_app() -> Flask:
                 "taxable_amount": ZERO,
                 "tax_percent": online_tax,
                 "tax_amount": ZERO,
+                "items_total": ZERO,
+                "platform_fee": ZERO,
+                "delivery_fee": ZERO,
+                "base_delivery_fee": to_money(settings.get("delivery_fee", 30.0)),
+                "free_delivery_min": to_money(settings.get("free_delivery_min", 499.0)),
+                "amount_to_free_delivery": to_money(settings.get("free_delivery_min", 499.0)),
+                "free_delivery_unlocked": False,
+                "pickup_total": ZERO,
+                "delivery_total": ZERO,
                 "total": ZERO,
                 "applied_offers": [],
                 "solemn": solemn,
@@ -1574,6 +1867,15 @@ def create_app() -> Flask:
                 "taxable_amount": ZERO,
                 "tax_percent": online_tax,
                 "tax_amount": ZERO,
+                "items_total": ZERO,
+                "platform_fee": ZERO,
+                "delivery_fee": ZERO,
+                "base_delivery_fee": to_money(settings.get("delivery_fee", 30.0)),
+                "free_delivery_min": to_money(settings.get("free_delivery_min", 499.0)),
+                "amount_to_free_delivery": to_money(settings.get("free_delivery_min", 499.0)),
+                "free_delivery_unlocked": False,
+                "pickup_total": ZERO,
+                "delivery_total": ZERO,
                 "total": ZERO,
                 "applied_offers": [],
                 "solemn": solemn,
@@ -1617,6 +1919,12 @@ def create_app() -> Flask:
             if pid in item_names:
                 line["offer_names"] = list(item_names[pid])
 
+        charges_deliv = compute_online_charges(calc["taxable_amount"], "delivery", settings)
+        pickup_total = to_money(calc["total"] + charges_deliv["platform_fee"])
+        delivery_total = to_money(
+            calc["total"] + charges_deliv["platform_fee"] + charges_deliv["delivery_fee"]
+        )
+
         return {
             "lines": lines,
             "combo_entries": combo_entries,
@@ -1627,7 +1935,16 @@ def create_app() -> Flask:
             "taxable_amount": calc["taxable_amount"],
             "tax_percent": online_tax,
             "tax_amount": calc["tax_amount"],
-            "total": calc["total"],
+            "items_total": calc["total"],
+            "platform_fee": charges_deliv["platform_fee"],
+            "delivery_fee": charges_deliv["delivery_fee"],
+            "base_delivery_fee": charges_deliv["base_delivery_fee"],
+            "free_delivery_min": charges_deliv["free_delivery_min"],
+            "amount_to_free_delivery": charges_deliv["amount_to_free_delivery"],
+            "free_delivery_unlocked": charges_deliv["free_delivery_unlocked"],
+            "pickup_total": pickup_total,
+            "delivery_total": delivery_total,
+            "total": delivery_total,
             "applied_offers": applied_offers,
             "solemn": solemn,
             "has_stock_issue": bool(stock_issues),
@@ -1768,6 +2085,7 @@ def create_app() -> Flask:
         role = user_row["role"] if user_row else None
         new_online_count = 0
         pending_bulk_count = 0
+        unread_notif_count = 0
         if role == "owner":
             try:
                 con = get_db()
@@ -1787,6 +2105,18 @@ def create_app() -> Flask:
             except sqlite3.Error:
                 new_online_count = 0
                 pending_bulk_count = 0
+        elif role == "customer" and user_row and user_row["customer_id"]:
+            try:
+                con = get_db()
+                unread_notif_count = int(
+                    con.execute(
+                        "SELECT COUNT(*) FROM customer_notifications "
+                        "WHERE customer_id = ? AND is_read = 0",
+                        (user_row["customer_id"],),
+                    ).fetchone()[0]
+                )
+            except sqlite3.Error:
+                unread_notif_count = 0
         return {
             "csrf_token": get_csrf_token(),
             "current_user": user_row["username"] if user_row else None,
@@ -1798,6 +2128,7 @@ def create_app() -> Flask:
             "cart_count": cart_item_count() if role != "owner" else 0,
             "new_online_order_count": new_online_count,
             "pending_bulk_count": pending_bulk_count,
+            "unread_notif_count": unread_notif_count,
             "order_status_labels": ORDER_STATUS_LABELS,
             "fulfillment_labels": FULFILLMENT_LABELS,
             "payment_status_labels": PAYMENT_STATUS_LABELS,
@@ -2625,7 +2956,8 @@ def create_app() -> Flask:
         filter_group = None if active_group == "all" else active_group
 
         rows = con.execute(
-            "SELECT id, name, price, stock, dietary_type, menu_group, festival_key, available_from, available_to "
+            "SELECT id, name, price, stock, dietary_type, menu_group, description, image_path, "
+            "festival_key, available_from, available_to "
             "FROM products ORDER BY name COLLATE NOCASE"
         ).fetchall()
         products_public = [
@@ -2645,9 +2977,32 @@ def create_app() -> Flask:
         user = get_current_user_row(con)
         customer_summary = None
         is_star = False
+        wishlist_ids: set[int] = set()
+        reminded_ids: set[int] = set()
+        unread_notifications: list[dict] = []
         if user and user["role"] == "customer" and user["customer_id"]:
-            customer_summary = get_customer_summary(con, user["customer_id"], settings)
+            cid = user["customer_id"]
+            customer_summary = get_customer_summary(con, cid, settings)
             is_star = bool(customer_summary and customer_summary["category"] == "Star")
+            wishlist_ids = {
+                int(r[0])
+                for r in con.execute("SELECT product_id FROM wishlists WHERE customer_id=?", (cid,)).fetchall()
+            }
+            reminded_ids = {
+                int(r[0])
+                for r in con.execute(
+                    "SELECT product_id FROM stock_reminders WHERE customer_id=? AND status='pending'",
+                    (cid,),
+                ).fetchall()
+            }
+            unread_notifications = [
+                dict(r)
+                for r in con.execute(
+                    "SELECT id, message, product_id, created_at FROM customer_notifications "
+                    "WHERE customer_id=? AND is_read=0 ORDER BY id DESC LIMIT 5",
+                    (cid,),
+                ).fetchall()
+            ]
 
         solemn = is_solemn_day(con, today_iso)
         active_offers = (
@@ -2669,6 +3024,42 @@ def create_app() -> Flask:
                 ).fetchall()
             ]
         )
+        cart_thumbs = []
+        cart_now = get_cart_dict()
+        if cart_now:
+            t_pids = [int(k) for k in list(cart_now.keys())[:3]]
+            t_ph = ",".join("?" for _ in t_pids)
+            t_rows = {
+                int(r["id"]): r
+                for r in con.execute(
+                    f"SELECT id, name, image_path FROM products WHERE id IN ({t_ph})",
+                    tuple(t_pids),
+                ).fetchall()
+            }
+            for tpid in t_pids:
+                tr = t_rows.get(tpid)
+                if tr:
+                    cart_thumbs.append(
+                        {
+                            "name": tr["name"],
+                            "image_url": resolve_product_image_url(tr["name"], tr["image_path"]),
+                        }
+                    )
+
+        # Build simple per-product public discount hints for reference-style price display
+        offer_hints = {}
+        for o in active_offers:
+            if o.get("star_only") or o.get("is_birthday") or o.get("offer_type") == "combo":
+                continue
+            p_name = o.get("product_name")
+            if p_name and p_name not in offer_hints:
+                offer_hints[p_name] = o
+
+        shop_cart_preview = (
+            build_cart_preview(con, is_star, customer_summary=customer_summary)
+            if (cart_now or get_combo_cart_dict())
+            else None
+        )
         return render_template(
             "shop.html",
             products=products_public,
@@ -2677,11 +3068,135 @@ def create_app() -> Flask:
             customer=customer_summary,
             is_star=is_star,
             active_offers=active_offers,
+            offer_hints=offer_hints,
             solemn=solemn,
             settings=settings,
-            cart=get_cart_dict(),
+            cart=cart_now,
+            cart_thumbs=cart_thumbs,
+            shop_cart_preview=shop_cart_preview,
             combo_cart=get_combo_cart_dict(),
+            wishlist_ids=wishlist_ids,
+            reminded_ids=reminded_ids,
+            unread_notifications=unread_notifications,
         )
+
+    @application.route("/uploads/products/<filename>")
+    def serve_product_image(filename: str):
+        if not SAFE_IMAGE_NAME_RE.match(filename):
+            abort(404)
+        folder = product_upload_dir(application.config["DB"])
+        resp = send_from_directory(folder, filename)
+        resp.headers["X-Content-Type-Options"] = "nosniff"
+        resp.headers["Cache-Control"] = "public, max-age=86400"
+        return resp
+
+    @application.route("/wishlist")
+    @customer_required
+    def wishlist_view():
+        con = get_db()
+        cid = g.user["customer_id"]
+        rows = con.execute(
+            """SELECT p.id, p.name, p.price, p.stock, p.dietary_type, p.menu_group,
+                      p.description, p.image_path
+               FROM wishlists w
+               JOIN products p ON p.id = w.product_id
+               WHERE w.customer_id = ?
+               ORDER BY w.id DESC""",
+            (cid,),
+        ).fetchall()
+        reminded_ids = {
+            int(r[0])
+            for r in con.execute(
+                "SELECT product_id FROM stock_reminders WHERE customer_id=? AND status='pending'",
+                (cid,),
+            ).fetchall()
+        }
+        return render_template(
+            "wishlist.html",
+            items=[dict(r) for r in rows],
+            cart=get_cart_dict(),
+            reminded_ids=reminded_ids,
+        )
+
+    @application.post("/wishlist/toggle/<int:pid>")
+    @customer_required
+    def wishlist_toggle(pid: int):
+        con = get_db()
+        cid = g.user["customer_id"]
+        prod = con.execute("SELECT id, name FROM products WHERE id=?", (pid,)).fetchone()
+        if prod is None:
+            if request.headers.get("X-Requested-With") == "fetch":
+                return jsonify({"ok": False, "error": "Product not found."}), 404
+            flash("Product not found.", "error")
+            return redirect(url_for("shop"))
+
+        existing = con.execute(
+            "SELECT id FROM wishlists WHERE customer_id=? AND product_id=?",
+            (cid, pid),
+        ).fetchone()
+        with transaction(con):
+            if existing:
+                con.execute("DELETE FROM wishlists WHERE id=?", (existing["id"],))
+                saved = False
+                msg = f"Removed '{prod['name']}' from your wishlist."
+            else:
+                con.execute(
+                    "INSERT OR IGNORE INTO wishlists(customer_id, product_id, created_at) VALUES(?,?,?)",
+                    (cid, pid, datetime.now().isoformat(timespec="seconds")),
+                )
+                saved = True
+                msg = f"Saved '{prod['name']}' to your wishlist."
+
+        if request.headers.get("X-Requested-With") == "fetch":
+            return jsonify({"ok": True, "saved": saved, "message": msg})
+        flash(msg, "info" if not saved else "success")
+        return redirect(safe_next_url(request.form.get("next"), url_for("shop")))
+
+    @application.post("/products/<int:pid>/remind")
+    @customer_required
+    def product_remind_me(pid: int):
+        con = get_db()
+        cid = g.user["customer_id"]
+        next_url = safe_next_url(request.form.get("next"), url_for("shop"))
+        prod = con.execute("SELECT id, name, stock FROM products WHERE id=?", (pid,)).fetchone()
+        if prod is None:
+            flash("Product not found.", "error")
+            return redirect(next_url)
+        if int(prod["stock"]) > 0:
+            flash(f"'{prod['name']}' is already in stock! You can add it to your cart.", "info")
+            return redirect(next_url)
+        try:
+            with transaction(con):
+                con.execute(
+                    "INSERT INTO stock_reminders(customer_id, product_id, status, created_at) "
+                    "VALUES(?, ?, 'pending', ?)",
+                    (cid, pid, datetime.now().isoformat(timespec="seconds")),
+                )
+        except sqlite3.IntegrityError:
+            flash(f"You already have a restock reminder set for '{prod['name']}'.", "info")
+        else:
+            flash(f"We'll notify you in the app once when '{prod['name']}' is back in stock.", "success")
+        return redirect(next_url)
+
+    @application.post("/notifications/read")
+    @customer_required
+    def mark_notifications_read():
+        con = get_db()
+        cid = g.user["customer_id"]
+        nid = parse_non_negative_int(request.form.get("nid"))
+        next_url = safe_next_url(request.form.get("next"), url_for("customer_account"))
+        with transaction(con):
+            if nid:
+                con.execute(
+                    "UPDATE customer_notifications SET is_read=1 WHERE id=? AND customer_id=?",
+                    (nid, cid),
+                )
+            else:
+                con.execute(
+                    "UPDATE customer_notifications SET is_read=1 WHERE customer_id=?",
+                    (cid,),
+                )
+        return redirect(next_url)
 
     @application.route("/cart")
     def cart_view():
@@ -2798,6 +3313,96 @@ def create_app() -> Flask:
         flash("Cart cleared.", "info")
         return redirect(url_for("shop"))
 
+    @application.post("/cart/api/set")
+    def cart_api_set():
+        """AJAX endpoint to smoothly toggle '+' -> '− qty +' and update floating cart bar."""
+        con = get_db()
+        user = get_current_user_row(con)
+        if user and user["role"] == "owner":
+            return jsonify({"ok": False, "error": "Owners use Billing to create orders."}), 403
+        payload = request.get_json(silent=True) or request.form
+        pid = parse_non_negative_int(str(payload.get("product_id", "")))
+        qty = parse_non_negative_int(str(payload.get("qty", "")))
+        if not pid or qty is None or qty > 500:
+            return jsonify({"ok": False, "error": "Invalid item or quantity."}), 400
+
+        today_iso = date.today().isoformat()
+        cart = get_cart_dict()
+        warning = None
+        if qty == 0:
+            cart.pop(str(pid), None)
+            set_cart_dict(cart)
+            applied_qty = 0
+            stock_val = 0
+        else:
+            prod = con.execute(
+                "SELECT id, name, stock, available_from, available_to FROM products WHERE id=?",
+                (pid,),
+            ).fetchone()
+            if prod is None:
+                cart.pop(str(pid), None)
+                set_cart_dict(cart)
+                return jsonify({"ok": False, "error": "Item is no longer available."}), 404
+            if (prod["available_from"] and prod["available_from"] > today_iso) or (
+                prod["available_to"] and prod["available_to"] < today_iso
+            ):
+                return jsonify({"ok": False, "error": f"'{prod['name']}' is not currently available."}), 400
+            stock_val = int(prod["stock"])
+            if stock_val <= 0:
+                cart.pop(str(pid), None)
+                set_cart_dict(cart)
+                return jsonify({"ok": False, "error": f"'{prod['name']}' is out of stock.", "qty": 0, "stock": 0}), 400
+            if qty > stock_val:
+                warning = f"Only {stock_val} left in stock."
+                qty = stock_val
+            cart[str(pid)] = qty
+            set_cart_dict(cart)
+            applied_qty = qty
+
+        thumbs = []
+        if cart:
+            t_pids = [int(k) for k in list(cart.keys())[:3]]
+            t_ph = ",".join("?" for _ in t_pids)
+            t_rows = {
+                int(r["id"]): r
+                for r in con.execute(
+                    f"SELECT id, name, image_path FROM products WHERE id IN ({t_ph})",
+                    tuple(t_pids),
+                ).fetchall()
+            }
+            for tpid in t_pids:
+                tr = t_rows.get(tpid)
+                if tr:
+                    thumbs.append(
+                        {
+                            "name": tr["name"],
+                            "image_url": resolve_product_image_url(tr["name"], tr["image_path"]),
+                        }
+                    )
+
+        settings = get_settings(con)
+        c_summary = None
+        is_star_c = False
+        if user and user["role"] == "customer" and user["customer_id"]:
+            c_summary = get_customer_summary(con, user["customer_id"], settings)
+            is_star_c = bool(c_summary and c_summary["category"] == "Star")
+        c_prev = build_cart_preview(con, is_star_c, customer_summary=c_summary) if (cart or get_combo_cart_dict()) else None
+
+        return jsonify(
+            {
+                "ok": True,
+                "product_id": pid,
+                "qty": applied_qty,
+                "stock": stock_val,
+                "cart_count": cart_item_count(),
+                "warning": warning,
+                "thumbs": thumbs,
+                "amount_to_free_delivery": float(c_prev["amount_to_free_delivery"]) if c_prev else float(settings.get("free_delivery_min", 499.0)),
+                "free_delivery_unlocked": bool(c_prev["free_delivery_unlocked"]) if c_prev else False,
+                "free_delivery_min": float(settings.get("free_delivery_min", 499.0)),
+            }
+        )
+
     @application.post("/cart/combo/add")
     def cart_combo_add():
         con = get_db()
@@ -2899,6 +3504,8 @@ def create_app() -> Flask:
             flash("Your cart is empty. Add items from the shop first.", "info")
             return redirect(url_for("shop"))
 
+        notice_hours = int(settings.get("preorder_notice_hours", 24))
+        min_preorder_dt = (datetime.now() + timedelta(hours=notice_hours)).replace(second=0, microsecond=0)
         summary = build_cart_preview(con, is_star, customer_summary=cust)
         form = {
             "fulfillment_type": "pickup",
@@ -2906,6 +3513,8 @@ def create_app() -> Flask:
             "delivery_phone": cust.get("phone") or "",
             "delivery_address": "",
             "order_notes": "",
+            "is_preorder": "0",
+            "scheduled_for": "",
         }
         if request.method == "POST":
             idem_key = (request.form.get("idempotency_key") or "").strip()[:80]
@@ -2923,13 +3532,22 @@ def create_app() -> Flask:
             phone_raw = request.form.get("delivery_phone", "").strip()
             address = request.form.get("delivery_address", "").strip()[:400]
             notes = request.form.get("order_notes", "").strip()[:300]
+            is_preorder = request.form.get("is_preorder", "0") == "1"
+            scheduled_raw = request.form.get("scheduled_for", "").strip()
+            scheduled_norm, scheduled_dt = parse_preorder_datetime(scheduled_raw) if is_preorder else (None, None)
             form = {
                 "fulfillment_type": fulfillment,
                 "payment_method": payment_method,
                 "delivery_phone": phone_raw,
                 "delivery_address": address,
                 "order_notes": notes,
+                "is_preorder": "1" if is_preorder else "0",
+                "scheduled_for": scheduled_raw,
             }
+
+            now_dt = datetime.now()
+            min_allowed_dt = (now_dt + timedelta(hours=notice_hours)).replace(second=0, microsecond=0)
+            max_allowed_dt = now_dt + timedelta(days=365)
 
             phone_val, phone_ok = parse_phone(phone_raw)
             if fulfillment not in ("pickup", "delivery"):
@@ -2944,6 +3562,16 @@ def create_app() -> Flask:
                 flash("Please enter a valid contact phone number for delivery.", "error")
             elif phone_raw and not phone_ok:
                 flash("Please enter a valid phone number (7–15 digits).", "error")
+            elif is_preorder and scheduled_dt is None:
+                flash("Please choose a valid event pre-order date and time.", "error")
+            elif is_preorder and scheduled_dt < min_allowed_dt:
+                flash(
+                    f"Event pre-orders need at least {notice_hours} hours' notice. "
+                    f"Please choose a time on or after {min_allowed_dt.strftime('%Y-%m-%d %H:%M')}.",
+                    "error",
+                )
+            elif is_preorder and scheduled_dt > max_allowed_dt:
+                flash("Event pre-order date must be within the next 12 months.", "error")
             else:
                 today_iso = date.today().isoformat()
                 now_iso = datetime.now().isoformat(timespec="seconds")
@@ -3031,6 +3659,13 @@ def create_app() -> Flask:
                             item_offer_names=item_names,
                             combo_lines=combo_lines,
                         )
+                        fresh_settings = get_settings(con)
+                        charges = compute_online_charges(
+                            calc["taxable_amount"], fulfillment, fresh_settings
+                        )
+                        final_total = to_money(
+                            calc["total"] + charges["platform_fee"] + charges["delivery_fee"]
+                        )
 
                         # Atomic COMBINED stock deduction (single items + combo components!)
                         demand_by_pid: dict[int, tuple[str, int]] = {}
@@ -3070,8 +3705,10 @@ def create_app() -> Flask:
                                    order_source, fulfillment_type, order_status,
                                    payment_method, payment_status,
                                    delivery_address, delivery_phone, order_notes,
-                                   offer_saving, applied_offers_json, created_at
-                               ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                                   offer_saving, applied_offers_json,
+                                   is_preorder, scheduled_for,
+                                   platform_fee, delivery_fee, created_at
+                               ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                             (
                                 today_iso,
                                 cid,
@@ -3083,7 +3720,7 @@ def create_app() -> Flask:
                                 float(calc["taxable_amount"]),
                                 float(online_tax),
                                 float(calc["tax_amount"]),
-                                float(calc["total"]),
+                                float(final_total),
                                 idem_key or None,
                                 "active",
                                 "online",
@@ -3096,6 +3733,10 @@ def create_app() -> Flask:
                                 notes or None,
                                 float(calc["offer_saving"]),
                                 applied_json,
+                                1 if is_preorder else 0,
+                                scheduled_norm if is_preorder else None,
+                                float(charges["platform_fee"]),
+                                float(charges["delivery_fee"]),
                                 now_iso,
                             ),
                         )
@@ -3161,6 +3802,8 @@ def create_app() -> Flask:
             customer=cust,
             is_star=is_star,
             form=form,
+            preorder_notice_hours=notice_hours,
+            min_preorder_str=min_preorder_dt.strftime("%Y-%m-%dT%H:%M"),
             idempotency_key=secrets.token_urlsafe(24),
         )
 
@@ -3177,7 +3820,10 @@ def create_app() -> Flask:
             """SELECT b.id, b.day, b.total, b.status, b.order_source,
                       b.fulfillment_type, b.order_status, b.payment_method,
                       b.payment_status, b.offer_saving, b.is_bulk_request,
-                      b.approval_status, b.preferred_date, b.created_at,
+                      b.approval_status, b.preferred_date,
+                      b.is_preorder, b.scheduled_for,
+                      b.refund_due_amount, b.refund_status, b.cancelled_by,
+                      b.created_at,
                       COALESCE(SUM(bi.qty), 0) AS item_count
                FROM bills b
                LEFT JOIN bill_items bi ON bi.bill_id = b.id
@@ -3208,7 +3854,11 @@ def create_app() -> Flask:
                       delivery_address, delivery_phone, order_notes,
                       razorpay_payment_id, paid_at, offer_saving,
                       is_bulk_request, approval_status, preferred_date,
-                      rejection_reason, created_at
+                      rejection_reason,
+                      is_preorder, scheduled_for,
+                      refund_due_amount, refund_status, cancelled_by, refund_completed_at,
+                      platform_fee, delivery_fee,
+                      created_at
                FROM bills
                WHERE id = ? AND customer_id = ?""",
             (bill_id, cid),
@@ -3234,16 +3884,118 @@ def create_app() -> Flask:
         )
         if can_pay_razorpay and rzp_cfg["configured"]:
             g.allow_razorpay_csp = True
+        can_cancel_order = (
+            bill["order_source"] == "online"
+            and bill["status"] == "active"
+            and bill["order_status"] == "new"
+        )
         return render_template(
             "my_order_detail.html",
             bill=bill,
             items=items,
             item_count=sum(i["qty"] for i in items),
             can_pay_razorpay=can_pay_razorpay,
+            can_cancel_order=can_cancel_order,
             razorpay_ready=rzp_cfg["configured"],
             razorpay_error=rzp_cfg["error"],
             customer_email=g.user["email"] or "",
         )
+
+    @application.post("/my-orders/<int:bill_id>/cancel")
+    @customer_required
+    def customer_cancel_order(bill_id: int):
+        con = get_db()
+        cid = g.user["customer_id"]
+        reason = request.form.get("reason", "").strip()[:200]
+        now_iso = datetime.now().isoformat(timespec="seconds")
+        refund_due = 0.0
+        restored_items = 0
+        was_paid = False
+
+        with transaction(con):
+            bill = con.execute(
+                """SELECT id, customer_id, order_source, status, order_status,
+                          payment_status, total, stock_deducted
+                   FROM bills
+                   WHERE id = ? AND customer_id = ?""",
+                (bill_id, cid),
+            ).fetchone()
+            if bill is None:
+                abort(404, description="Order not found.")
+            if bill["order_source"] != "online":
+                flash("Only online orders can be cancelled here.", "error")
+                return redirect(url_for("my_order_detail", bill_id=bill_id))
+            if bill["status"] != "active" or bill["order_status"] == "cancelled":
+                flash(f"Order #{bill_id} is already cancelled.", "info")
+                return redirect(url_for("my_order_detail", bill_id=bill_id))
+            if bill["order_status"] != "new":
+                flash(
+                    "Preparation has already started, so this order can no longer be cancelled online. "
+                    "Please contact the bakery if you need help.",
+                    "error",
+                )
+                return redirect(url_for("my_order_detail", bill_id=bill_id))
+
+            was_paid = bill["payment_status"] == "paid"
+            refund_due = float(bill["total"]) if was_paid else 0.0
+            refund_status = "pending" if was_paid else "none"
+            will_restore_stock = bool(bill["stock_deducted"])
+
+            cur = con.execute(
+                """UPDATE bills
+                   SET status='voided', order_status='cancelled',
+                       voided_at=?, void_reason=?, cancelled_by='customer',
+                       refund_due_amount=?, refund_status=?,
+                       stock_deducted=0
+                   WHERE id=? AND customer_id=? AND status='active' AND order_status='new'""",
+                (
+                    now_iso,
+                    reason or "Cancelled by customer",
+                    refund_due,
+                    refund_status,
+                    bill_id,
+                    cid,
+                ),
+            )
+            if cur.rowcount != 1:
+                flash(
+                    "This order could not be cancelled because its status just changed. Please refresh.",
+                    "error",
+                )
+                return redirect(url_for("my_order_detail", bill_id=bill_id))
+
+            if will_restore_stock:
+                items = con.execute(
+                    "SELECT product_id, qty FROM bill_items WHERE bill_id=?", (bill_id,)
+                ).fetchall()
+                for item in items:
+                    if item["product_id"] is not None:
+                        prev = con.execute(
+                            "SELECT name, stock FROM products WHERE id=?", (item["product_id"],)
+                        ).fetchone()
+                        if prev is not None:
+                            con.execute(
+                                "UPDATE products SET stock = stock + ? WHERE id = ?",
+                                (item["qty"], item["product_id"]),
+                            )
+                            restored_items += int(item["qty"])
+                            if int(prev["stock"]) == 0 and int(item["qty"]) > 0:
+                                notify_restocked_product(con, int(item["product_id"]), prev["name"])
+            con.execute("DELETE FROM offer_redemptions WHERE bill_id=?", (bill_id,))
+
+        if was_paid:
+            flash(
+                f"Order #{bill_id} cancelled. Stock has been restored. "
+                f"A refund of {format_inr(refund_due)} is marked pending — our bakery team will process it manually.",
+                "success",
+            )
+        else:
+            flash(
+                f"Order #{bill_id} cancelled. Stock has been restored ({restored_items} item"
+                f"{'s' if restored_items != 1 else ''}).",
+                "success",
+            )
+        return redirect(url_for("my_order_detail", bill_id=bill_id))
 
     @application.post("/my-orders/<int:bill_id>/razorpay/order")
     @customer_required
@@ -3375,7 +4127,11 @@ def create_app() -> Flask:
                       status, order_source, fulfillment_type,
                       order_status, payment_method, payment_status,
                       delivery_address, delivery_phone, order_notes,
-                      razorpay_payment_id, paid_at, offer_saving, created_at
+                      razorpay_payment_id, paid_at, offer_saving,
+                      is_preorder, scheduled_for,
+                      refund_due_amount, refund_status, cancelled_by, refund_completed_at,
+                      platform_fee, delivery_fee,
+                      created_at
                FROM bills
                WHERE id = ? AND customer_id = ?""",
             (bill_id, cid),
@@ -3423,11 +4179,20 @@ def create_app() -> Flask:
                LIMIT 50""",
             (cid,),
         ).fetchall()
+        unread_notifications = [
+            dict(r)
+            for r in con.execute(
+                "SELECT id, message, product_id, created_at FROM customer_notifications "
+                "WHERE customer_id=? AND is_read=0 ORDER BY id DESC LIMIT 10",
+                (cid,),
+            ).fetchall()
+        ]
         return render_template(
             "customer_account.html",
             customer=summary,
             my_bills=my_bills,
             settings=settings,
+            unread_notifications=unread_notifications,
         )
 
     @application.post("/customer/birthday")
@@ -4179,7 +4944,7 @@ def create_app() -> Flask:
 
         with transaction(con):
             bill = con.execute(
-                "SELECT id, order_source, order_status, status, payment_status, "
+                "SELECT id, order_source, order_status, status, payment_status, total, "
                 "is_bulk_request, approval_status, stock_deducted "
                 "FROM bills WHERE id=?",
                 (bill_id,),
@@ -4205,30 +4970,39 @@ def create_app() -> Flask:
                 return redirect(return_to)
 
             if new_status == "cancelled":
+                was_paid_on_cancel = bill["payment_status"] == "paid"
+                refund_due = float(bill["total"]) if was_paid_on_cancel else 0.0
+                refund_st = "pending" if was_paid_on_cancel else "none"
+                will_restore = bool(bill["stock_deducted"])
                 cur = con.execute(
                     """UPDATE bills
                        SET status='voided', order_status='cancelled',
-                           voided_at=?, void_reason=?
+                           voided_at=?, void_reason=?, cancelled_by='owner',
+                           refund_due_amount=?, refund_status=?, stock_deducted=0
                        WHERE id=? AND status='active' AND order_status != 'cancelled'""",
-                    (now_iso, reason or "Cancelled by owner", bill_id),
+                    (now_iso, reason or "Cancelled by owner", refund_due, refund_st, bill_id),
                 )
                 if cur.rowcount != 1:
                     flash(f"Order #{bill_id} is already cancelled.", "info")
                     return redirect(return_to)
-                if bill["stock_deducted"]:
+                if will_restore:
                     items = con.execute(
                         "SELECT product_id, qty FROM bill_items WHERE bill_id=?", (bill_id,)
                     ).fetchall()
                     for item in items:
                         if item["product_id"] is not None:
-                            upd = con.execute(
-                                "UPDATE products SET stock = stock + ? WHERE id = ?",
-                                (item["qty"], item["product_id"]),
-                            )
-                            if upd.rowcount == 1:
+                            prev = con.execute(
+                                "SELECT name, stock FROM products WHERE id=?", (item["product_id"],)
+                            ).fetchone()
+                            if prev is not None:
+                                con.execute(
+                                    "UPDATE products SET stock = stock + ? WHERE id = ?",
+                                    (item["qty"], item["product_id"]),
+                                )
                                 restored_items += int(item["qty"])
+                                if int(prev["stock"]) == 0 and int(item["qty"]) > 0:
+                                    notify_restocked_product(con, int(item["product_id"]), prev["name"])
                 con.execute("DELETE FROM offer_redemptions WHERE bill_id=?", (bill_id,))
-                was_paid_on_cancel = bill["payment_status"] == "paid"
             else:
                 cur = con.execute(
                     "UPDATE bills SET order_status=? "
@@ -4252,6 +5026,37 @@ def create_app() -> Flask:
                 f"Order #{bill_id} marked as {ORDER_STATUS_LABELS[new_status]}.",
                 "success",
             )
+        return redirect(return_to)
+
+    @application.post("/admin/orders/<int:bill_id>/refund-done")
+    @owner_required
+    def mark_order_refund_done(bill_id: int):
+        con = get_db()
+        return_to = safe_next_url(request.form.get("next"), url_for("admin_orders"))
+        now_iso = datetime.now().isoformat(timespec="seconds")
+        with transaction(con):
+            bill = con.execute(
+                "SELECT id, order_source, refund_status, refund_due_amount FROM bills WHERE id=?",
+                (bill_id,),
+            ).fetchone()
+            if bill is None:
+                abort(404, description="Order not found.")
+            if bill["order_source"] != "online":
+                flash("Only online orders have online refund tracking.", "error")
+                return redirect(return_to)
+            cur = con.execute(
+                """UPDATE bills
+                   SET refund_status='completed', payment_status='refunded', refund_completed_at=?
+                   WHERE id=? AND order_source='online' AND refund_status='pending'""",
+                (now_iso, bill_id),
+            )
+        if cur.rowcount == 1:
+            flash(
+                f"Refund of {format_inr(bill['refund_due_amount'])} marked completed for Order #{bill_id}.",
+                "success",
+            )
+        else:
+            flash(f"Order #{bill_id} does not have a pending refund.", "info")
         return redirect(return_to)
 
     @application.post("/admin/orders/<int:bill_id>/mark-paid")
@@ -4307,7 +5112,11 @@ def create_app() -> Flask:
                       b.status, b.order_source, b.fulfillment_type,
                       b.order_status, b.payment_method, b.payment_status,
                       b.delivery_address, b.delivery_phone, b.order_notes,
-                      b.razorpay_payment_id, b.paid_at, b.offer_saving, b.created_at,
+                      b.razorpay_payment_id, b.paid_at, b.offer_saving,
+                      b.is_preorder, b.scheduled_for,
+                      b.refund_due_amount, b.refund_status,
+                      b.platform_fee, b.delivery_fee,
+                      b.created_at,
                       c.email AS customer_email
                FROM bills b
                LEFT JOIN customers c ON c.id = b.customer_id
@@ -4712,6 +5521,30 @@ def create_app() -> Flask:
                 if star_plan_days_raw
                 else int(current.get("star_plan_days", 365))
             )
+            preorder_notice_raw = request.form.get("preorder_notice_hours", "").strip()
+            preorder_notice_hours = (
+                parse_non_negative_int(preorder_notice_raw)
+                if preorder_notice_raw
+                else int(current.get("preorder_notice_hours", 24))
+            )
+            platform_fee_raw = request.form.get("platform_fee", "").strip()
+            delivery_fee_raw = request.form.get("delivery_fee", "").strip()
+            free_deliv_raw = request.form.get("free_delivery_min", "").strip()
+            platform_fee_val = (
+                parse_non_negative_decimal(platform_fee_raw)
+                if platform_fee_raw
+                else to_money(current.get("platform_fee", 5.0))
+            )
+            delivery_fee_val = (
+                parse_non_negative_decimal(delivery_fee_raw)
+                if delivery_fee_raw
+                else to_money(current.get("delivery_fee", 30.0))
+            )
+            free_deliv_val = (
+                parse_non_negative_decimal(free_deliv_raw)
+                if free_deliv_raw
+                else to_money(current.get("free_delivery_min", 499.0))
+            )
 
             if window_days is None or not (1 <= window_days <= 365):
                 flash("Category window must be between 1 and 365 days.", "error")
@@ -4729,13 +5562,23 @@ def create_app() -> Flask:
                 flash("Star subscription price must be 0 or more.", "error")
             elif star_plan_days is None or not (1 <= star_plan_days <= 1825):
                 flash("Star subscription duration must be between 1 and 1825 days.", "error")
+            elif preorder_notice_hours is None or not (0 <= preorder_notice_hours <= 720):
+                flash("Pre-order minimum notice must be between 0 and 720 hours.", "error")
+            elif platform_fee_val is None or platform_fee_val < ZERO:
+                flash("Platform fee must be 0 or more.", "error")
+            elif delivery_fee_val is None or delivery_fee_val < ZERO:
+                flash("Delivery fee must be 0 or more.", "error")
+            elif free_deliv_val is None or free_deliv_val < ZERO:
+                flash("Free delivery minimum amount must be 0 or more.", "error")
             else:
                 with transaction(con):
                     con.execute(
                         """UPDATE settings
                            SET category_window_days=?, star_min_orders=?, star_min_spend=?,
                                regular_min_orders=?, bulk_min_items=?, allow_offer_stacking=?,
-                               star_plan_price=?, star_plan_days=?, updated_at=?
+                               star_plan_price=?, star_plan_days=?, preorder_notice_hours=?,
+                               platform_fee=?, delivery_fee=?, free_delivery_min=?,
+                               updated_at=?
                            WHERE id=1""",
                         (
                             window_days,
@@ -4746,6 +5589,10 @@ def create_app() -> Flask:
                             allow_stack,
                             float(to_money(star_plan_price)),
                             star_plan_days,
+                            preorder_notice_hours,
+                            float(to_money(platform_fee_val)),
+                            float(to_money(delivery_fee_val)),
+                            float(to_money(free_deliv_val)),
                             datetime.now().isoformat(timespec="seconds"),
                         ),
                     )
@@ -5160,12 +6007,24 @@ def create_app() -> Flask:
             fkey = request.form.get("festival_key", "").strip() or None
             avail_from = request.form.get("available_from", "").strip() or None
             avail_to = request.form.get("available_to", "").strip() or None
+            description = request.form.get("description", "").strip()[:240] or None
+
+            img_name = None
+            img_file = request.files.get("image")
+            if img_file and img_file.filename:
+                img_name, img_err = validate_and_save_product_image(img_file, application.config["DB"])
+                if img_err:
+                    flash(img_err, "error")
+                    return redirect(url_for("products"))
 
             if not name:
+                remove_product_image_file(application.config["DB"], img_name)
                 flash("Enter a product name.", "error")
             elif cost is None or price is None or stock is None:
+                remove_product_image_file(application.config["DB"], img_name)
                 flash("Cost, price, and stock must be valid numbers of 0 or more.", "error")
             elif avail_from and avail_to and avail_from > avail_to:
+                remove_product_image_file(application.config["DB"], img_name)
                 flash("Available-from date cannot be after available-to date.", "error")
             else:
                 try:
@@ -5173,8 +6032,8 @@ def create_app() -> Flask:
                         con.execute(
                             """INSERT INTO products(
                                    name, cost, price, stock, dietary_type, menu_group,
-                                   festival_key, available_from, available_to
-                               ) VALUES(?,?,?,?,?,?,?,?,?)""",
+                                   description, image_path, festival_key, available_from, available_to
+                               ) VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
                             (
                                 name,
                                 float(to_money(cost)),
@@ -5182,6 +6041,8 @@ def create_app() -> Flask:
                                 stock,
                                 diet,
                                 menu_group,
+                                description,
+                                img_name,
                                 fkey,
                                 avail_from,
                                 avail_to,
@@ -5195,6 +6056,7 @@ def create_app() -> Flask:
                             "info",
                         )
                 except sqlite3.IntegrityError:
+                    remove_product_image_file(application.config["DB"], img_name)
                     flash(
                         f"'{name}' already exists. Use Edit to update it.",
                         "error",
@@ -5216,7 +6078,7 @@ def create_app() -> Flask:
     @owner_required
     def restock_product(pid: int):
         con = get_db()
-        product = con.execute("SELECT id, name FROM products WHERE id=?", (pid,)).fetchone()
+        product = con.execute("SELECT id, name, stock FROM products WHERE id=?", (pid,)).fetchone()
         if product is None:
             flash("Product not found.", "error")
             return redirect(url_for("products"))
@@ -5224,11 +6086,19 @@ def create_app() -> Flask:
         if qty is None or qty <= 0:
             flash("Restock quantity must be a whole number of 1 or more.", "error")
             return redirect(url_for("products"))
+        notified = 0
         with transaction(con):
+            prev_row = con.execute("SELECT stock FROM products WHERE id=?", (pid,)).fetchone()
+            prev_stock = int(prev_row["stock"]) if prev_row else 0
             con.execute(
                 "UPDATE products SET stock = stock + ? WHERE id = ?", (qty, pid)
             )
-        flash(f"Added {qty} to {product['name']} stock.", "success")
+            if prev_stock == 0 and qty > 0:
+                notified = notify_restocked_product(con, pid, product["name"])
+        msg = f"Added {qty} to {product['name']} stock."
+        if notified:
+            msg += f" Sent {notified} one-time restock alert{'s' if notified != 1 else ''}."
+        flash(msg, "success")
         return redirect(url_for("products"))
 
     @application.route("/products/<int:pid>/edit", methods=["GET", "POST"])
@@ -5253,27 +6123,44 @@ def create_app() -> Flask:
             fkey = request.form.get("festival_key", "").strip() or None
             avail_from = request.form.get("available_from", "").strip() or None
             avail_to = request.form.get("available_to", "").strip() or None
+            description = request.form.get("description", "").strip()[:240] or None
+            remove_image = request.form.get("remove_image") == "1"
+
+            new_img_name = None
+            img_file = request.files.get("image")
+            if img_file and img_file.filename:
+                new_img_name, img_err = validate_and_save_product_image(img_file, application.config["DB"])
+                if img_err:
+                    flash(img_err, "error")
+                    return redirect(url_for("edit_product", pid=pid))
 
             if not name:
+                remove_product_image_file(application.config["DB"], new_img_name)
                 flash("Enter a product name.", "error")
             elif cost is None or price is None or stock is None:
+                remove_product_image_file(application.config["DB"], new_img_name)
                 flash("Cost, price, and stock must be valid numbers of 0 or more.", "error")
             elif avail_from and avail_to and avail_from > avail_to:
+                remove_product_image_file(application.config["DB"], new_img_name)
                 flash("Available-from date cannot be after available-to date.", "error")
             else:
                 seen_stock = parse_non_negative_int(request.form.get("seen_stock"))
                 if seen_stock is None:
+                    remove_product_image_file(application.config["DB"], new_img_name)
                     flash(
                         "Could not verify the current stock. Please refresh and try again.",
                         "error",
                     )
                     return redirect(url_for("edit_product", pid=pid))
+                old_img = product["image_path"]
+                final_img = new_img_name if new_img_name else (None if remove_image else old_img)
+                notified = 0
                 try:
                     with transaction(con):
                         changed = con.execute(
                             """UPDATE products
                                SET name=?, cost=?, price=?, stock=?, dietary_type=?, menu_group=?,
-                                   festival_key=?, available_from=?, available_to=?
+                                   description=?, image_path=?, festival_key=?, available_from=?, available_to=?
                                WHERE id=? AND stock=?""",
                             (
                                 name,
@@ -5282,6 +6169,8 @@ def create_app() -> Flask:
                                 stock,
                                 diet,
                                 menu_group,
+                                description,
+                                final_img,
                                 fkey,
                                 avail_from,
                                 avail_to,
@@ -5289,17 +6178,22 @@ def create_app() -> Flask:
                                 seen_stock,
                             ),
                         ).rowcount
+                        if changed and seen_stock == 0 and stock > 0:
+                            notified = notify_restocked_product(con, pid, name)
                     if not changed:
+                        remove_product_image_file(application.config["DB"], new_img_name)
                         flash(
                             "Stock changed while you were editing, so nothing was saved. "
                             "Check the new stock and try again.",
                             "error",
                         )
                         return redirect(url_for("edit_product", pid=pid))
-                    flash(
-                        f"Updated {name}. Past bills and reports stay unchanged.",
-                        "success",
-                    )
+                    if (new_img_name or remove_image) and old_img and old_img != final_img:
+                        remove_product_image_file(application.config["DB"], old_img)
+                    msg = f"Updated {name}. Past bills and reports stay unchanged."
+                    if notified:
+                        msg += f" Sent {notified} one-time restock alert{'s' if notified != 1 else ''}."
+                    flash(msg, "success")
                     if price < cost:
                         flash(
                             f"Heads up: {name}'s selling price ({format_inr(price)}) "
@@ -5308,6 +6202,7 @@ def create_app() -> Flask:
                         )
                     return redirect(url_for("products"))
                 except sqlite3.IntegrityError:
+                    remove_product_image_file(application.config["DB"], new_img_name)
                     flash(f"Another product named '{name}' already exists.", "error")
 
             return render_template(
@@ -5487,8 +6382,10 @@ def create_app() -> Flask:
         product = con.execute("SELECT * FROM products WHERE id=?", (pid,)).fetchone()
         if product is None:
             abort(404, description="Product not found.")
+        old_img = product["image_path"]
         with transaction(con):
             con.execute("DELETE FROM products WHERE id=?", (pid,))
+        remove_product_image_file(application.config["DB"], old_img)
         flash(
             f"Deleted {product['name']}. Past bills and reports stay unchanged.",
             "success",
@@ -5711,6 +6608,21 @@ def create_app() -> Flask:
             (from_day, to_day, from_day, to_day),
         ).fetchall()
 
+        fee_row = con.execute(
+            """SELECT
+                   COALESCE(ROUND(SUM(platform_fee), 2), 0) AS platform_fees,
+                   COALESCE(ROUND(SUM(delivery_fee), 2), 0) AS delivery_fees,
+                   COALESCE(ROUND(SUM(total), 2), 0) AS grand_total_collected
+               FROM bills
+               WHERE day >= ? AND day <= ? AND status = 'active' AND approval_status = 'approved'""",
+            (from_day, to_day),
+        ).fetchone()
+        fee_totals = {
+            "platform_fees": to_money(fee_row["platform_fees"]),
+            "delivery_fees": to_money(fee_row["delivery_fees"]),
+            "grand_total_collected": to_money(fee_row["grand_total_collected"]),
+        }
+
         daily_chart = build_daily_line_chart(daily_series, format_inr)
         monthly_chart = build_monthly_bar_chart(monthly, format_inr)
         product_chart = build_product_bar_chart(by_product, format_inr)
@@ -5724,6 +6636,7 @@ def create_app() -> Flask:
             daily=by_product,
             daily_series=daily_series,
             day_totals=range_totals,
+            fee_totals=fee_totals,
             monthly=monthly,
             daily_chart=daily_chart,
             monthly_chart=monthly_chart,

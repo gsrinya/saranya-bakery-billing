@@ -45,6 +45,8 @@
       <span><strong>Status:</strong> {{ order_status_labels.get(bill.order_status, bill.order_status) }}</span>
       <span><strong>Payment:</strong> {{ payment_status_labels.get(bill.payment_status, bill.payment_status) }}</span>
     </div>
+    {% if bill.is_preorder and bill.scheduled_for %}<div style="font-size:0.88rem; margin:6px 0;"><strong>Event Pre-Order For:</strong> {{ bill.scheduled_for|replace('T', ' ') }}</div>{% endif %}
+    {% if bill.refund_status in ('pending', 'completed') %}<div style="font-size:0.88rem; margin:6px 0;"><strong>Refund ({{ bill.refund_status|title }}):</strong> {{ bill.refund_due_amount | inr }}</div>{% endif %}
     {% if bill.delivery_address %}<div style="font-size:0.88rem; margin:6px 0;"><strong>Address:</strong> {{ bill.delivery_address }}</div>{% endif %}
     {% if bill.delivery_phone %}<div style="font-size:0.88rem; margin:6px 0;"><strong>Phone:</strong> {{ bill.delivery_phone }}</div>{% endif %}
     {% if bill.razorpay_payment_id %}<div style="font-size:0.88rem; margin:6px 0;"><strong>Payment Ref:</strong> {{ bill.razorpay_payment_id }}</div>{% endif %}
@@ -73,6 +75,14 @@
       {% if bill.discount_amount > 0 %}<div class="row"><span>Discount</span><span>−{{ bill.discount_amount | inr }}</span></div>{% endif %}
       <div class="row"><span>Taxable amount</span><span>{{ bill.taxable_amount | inr }}</span></div>
       <div class="row"><span>Tax / GST ({{ "%.2f"|format(bill.tax_percent) }}%)</span><span>{{ bill.tax_amount | inr }}</span></div>
+      {% if bill.platform_fee and bill.platform_fee > 0 %}
+        <div class="row"><span>Platform fee</span><span>{{ bill.platform_fee | inr }}</span></div>
+      {% endif %}
+      {% if bill.delivery_fee and bill.delivery_fee > 0 %}
+        <div class="row"><span>Delivery fee</span><span>{{ bill.delivery_fee | inr }}</span></div>
+      {% elif bill.order_source == 'online' and bill.fulfillment_type == 'delivery' %}
+        <div class="row gain"><span>Delivery fee</span><span>Free</span></div>
+      {% endif %}
       <div class="row grand"><span>Grand Total</span><span>{{ bill.total | inr }}</span></div>
     </div>
     <div class="foot">Thank you for visiting {{ bakery_name }}!</div>

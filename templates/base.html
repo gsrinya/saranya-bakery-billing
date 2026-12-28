@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}{{ bakery_name }}{% endblock %}</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='festivals.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='customer.css') }}">
   <style>
     :root {
       --ink: #1f2233;
@@ -1026,11 +1027,12 @@
       <nav class="nav-links" aria-label="Customer navigation">
         <a href="{{ url_for('home') }}" class="{{ 'active' if request.endpoint == 'home' }}">Home</a>
         <a href="{{ url_for('shop') }}" class="{{ 'active' if request.endpoint == 'shop' }}">Menu</a>
+        <a href="{{ url_for('wishlist_view') }}" class="{{ 'active' if request.endpoint == 'wishlist_view' }}">Wishlist</a>
         <a href="{{ url_for('bulk_orders') }}" class="{{ 'active' if request.endpoint == 'bulk_orders' }}">Bulk Orders</a>
         <a href="{{ url_for('events_page') }}" class="{{ 'active' if request.endpoint == 'events_page' }}">Events &amp; Offers</a>
         <a href="{{ url_for('cart_view') }}" class="{{ 'active' if request.endpoint in ('cart_view', 'checkout') }}">Cart{% if cart_count %}<span class="nav-pill" aria-label="{{ cart_count }} items">{{ cart_count }}</span>{% endif %}</a>
         <a href="{{ url_for('my_orders') }}" class="{{ 'active' if request.endpoint in ('my_orders', 'my_order_detail') }}">My Orders</a>
-        <a href="{{ url_for('customer_account') }}" class="{{ 'active' if request.endpoint == 'customer_account' }}">My Account</a>
+        <a href="{{ url_for('customer_account') }}" class="{{ 'active' if request.endpoint == 'customer_account' }}">My Account{% if unread_notif_count %}<span class="nav-pill" aria-label="{{ unread_notif_count }} alerts">{{ unread_notif_count }}</span>{% endif %}</a>
       </nav>
       <div class="nav-user">
         <a href="{{ url_for('change_password') }}" class="user-link" title="Password &amp; email"><strong>{{ current_user }}</strong></a>
@@ -1099,6 +1101,21 @@
       }
     });
     document.addEventListener("click", (e) => {
+      const pwBtn = e.target.closest("[data-pw-toggle]");
+      if (pwBtn) {
+        const input = document.getElementById(pwBtn.dataset.pwToggle);
+        if (input) {
+          const showing = input.type === "text";
+          input.type = showing ? "password" : "text";
+          pwBtn.setAttribute("aria-pressed", showing ? "false" : "true");
+          pwBtn.setAttribute("aria-label", showing ? "Show password" : "Hide password");
+          const showIcon = pwBtn.querySelector(".pw-eye-show");
+          const hideIcon = pwBtn.querySelector(".pw-eye-hide");
+          if (showIcon) showIcon.style.display = showing ? "block" : "none";
+          if (hideIcon) hideIcon.style.display = showing ? "none" : "block";
+        }
+        return;
+      }
       const printBtn = e.target.closest("[data-print]");
       if (printBtn) {
         window.print();

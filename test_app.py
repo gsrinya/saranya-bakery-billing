@@ -1992,7 +1992,7 @@ def test_stage3_guest_cart_checkout_tamper_star_and_download(auth_client):
     assert b"Cash on pickup is only available for pickup orders" in bad_pay.data
 
     # Tampered price/total/discount MUST be ignored; Bronze shopper must NOT get Star-only offer!
-    # Server total = 2 * ₹100 = ₹200 + 5% GST (₹10) = ₹210.00
+    # Server total = 2 * ₹100 = ₹200 + 5% GST (₹10) + ₹5 platform fee (pickup) = ₹215.00
     idem = "idem-stage3-sneha-1"
     placed = guest.post(
         "/checkout",
@@ -2013,7 +2013,8 @@ def test_stage3_guest_cart_checkout_tamper_star_and_download(auth_client):
         follow_redirects=True,
     )
     placed_html = placed.data.decode("utf-8")
-    assert "₹210.00" in placed_html
+    assert "₹215.00" in placed_html
+    assert "Platform fee" in placed_html and "₹5.00" in placed_html
     assert "Star Pista ₹20" not in placed_html
     assert "Cash on pickup" in placed_html
     assert "New" in placed_html
@@ -2031,7 +2032,7 @@ def test_stage3_guest_cart_checkout_tamper_star_and_download(auth_client):
     assert "attachment" in dl.headers.get("Content-Disposition", "")
     assert f"saranya-bakery-bill-{bill_id}.html" in dl.headers.get("Content-Disposition", "")
     dl_html = dl.data.decode("utf-8")
-    assert "₹210.00" in dl_html
+    assert "₹215.00" in dl_html
     assert "₹40.00" not in dl_html
     assert "unit_cost" not in dl_html
     assert "Profit" not in dl_html
@@ -2224,9 +2225,9 @@ def test_stage4_razorpay_test_mode_verification_and_csp(auth_client, monkeypatch
     ord_json = ord_resp.get_json()
     assert ord_json["ok"] is True
     assert ord_json["order_id"] == "order_test_ABC123"
-    assert ord_json["amount"] == 21000
+    assert ord_json["amount"] == 24500
     assert test_secret not in ord_resp.data.decode("utf-8")  # NEVER leak secret!
-    assert seen_amounts == [21000]
+    assert seen_amounts == [24500]
 
     # Another customer CANNOT create/verify payment on Lakshmi's order (404)
     other = app.test_client()
@@ -2334,7 +2335,8 @@ def test_stage4_razorpay_test_mode_verification_and_csp(auth_client, monkeypatch
     )
     assert b"emailed to lakshmi@example.com" in em_resp.data
     assert len(sent) == 1
-    assert "₹210.00" in sent[0]["text"] and "₹210.00" in sent[0]["html"]
+    assert "₹245.00" in sent[0]["text"] and "₹245.00" in sent[0]["html"]
+    assert "Platform Fee: ₹5.00" in sent[0]["text"] and "Delivery Fee: ₹30.00" in sent[0]["text"]
     assert "₹40.00" not in sent[0]["text"] and "₹40.00" not in sent[0]["html"]
     assert "Profit" not in sent[0]["text"] and "Profit" not in sent[0]["html"]
 
@@ -2896,8 +2898,8 @@ def test_part2_star_subscription_birthday_offers_and_offer_crud(auth_client):
     )
     first_html = first_bday.data.decode("utf-8")
     assert "Star Birthday 25%" in first_html
-    # ₹100 - ₹25 = ₹75 + 5% GST (₹3.75) = ₹78.75
-    assert "₹78.75" in first_html
+    # ₹100 - ₹25 = ₹75 + 5% GST (₹3.75) + ₹5 platform fee = ₹83.75
+    assert "₹83.75" in first_html
 
     # Second bill on the SAME birthday in the SAME year -> BLOCKED (pays full ₹100.00)!
     second_bday = post_with_csrf(
@@ -3117,7 +3119,7 @@ def test_part3_menu_groups_combos_pnl_and_atomic_race(auth_client):
     # Checkout:
     # Standalone Puff = ₹20 - 10% offer (₹2) = ₹18.00
     # Combo = ₹95 - ₹15 combo saving = ₹80.00 (NO extra 10% Puff offer stacked!)
-    # Taxable = ₹98.00, GST 5% = ₹4.90, Total = ₹102.90
+    # Taxable = ₹98.00, GST 5% = ₹4.90 + ₹5.00 platform fee (pickup) = ₹107.90
     order_resp = cust.post(
         "/checkout",
         data={
@@ -3129,7 +3131,7 @@ def test_part3_menu_groups_combos_pnl_and_atomic_race(auth_client):
         follow_redirects=True,
     )
     order_html = order_resp.data.decode("utf-8")
-    assert "₹102.90" in order_html
+    assert "₹107.90" in order_html
     assert "Combo: Evening Tea Pair" in order_html
 
     # Verify COMBINED stock deducted: Puff 10 - (1 + 2) = 7; Pastry 5 - 1 = 4
@@ -3152,7 +3154,7 @@ def test_part3_menu_groups_combos_pnl_and_atomic_race(auth_client):
     # Download receipt shows Combo tag and hides cost/profit
     dl_html = cust.get(f"/my-orders/{bill_id}/download").data.decode("utf-8")
     assert "Combo: Evening Tea Pair" in dl_html
-    assert "₹102.90" in dl_html
+    assert "₹107.90" in dl_html
     assert "₹28.00" not in dl_html and "Profit" not in dl_html
 
     # Edit combo name & price -> old bill stays completely unchanged!
@@ -3532,3 +3534,691 @@ def test_public_home_events_and_role_nav_links(auth_client):
     assert "Owner Panel" in own_home and "Billing" in own_home and "Home" in own_home
     assert "127.0.0.1" not in own_home
     assert owner_c.get("/billing").status_code == 200
+
+
+def test_stage1_customer_eye_toggle_and_reduced_motion_css(client):
+    c, _app = client
+    # Customer sign-in has eye toggle
+    login_html = c.get("/login").data.decode("utf-8")
+    assert 'id="sl-pw-toggle"' in login_html
+    assert 'aria-label="Show password"' in login_html
+
+    # Customer sign-up has eye toggles on BOTH password and confirm password
+    reg_html = c.get("/customer/register").data.decode("utf-8")
+    assert 'data-pw-toggle="reg-password"' in reg_html
+    assert 'data-pw-toggle="reg-confirm-password"' in reg_html
+    assert 'onclick=' not in reg_html
+    assert "/static/customer.css" in reg_html
+
+    # Animations CSS loads cleanly and strictly respects prefers-reduced-motion
+    css_resp = c.get("/static/customer.css")
+    assert css_resp.status_code == 200
+    css = css_resp.data.decode("utf-8")
+    assert "sbFadeUp" in css
+    assert "sbCardIn" in css
+    assert "sbCartPop" in css
+    assert "prefers-reduced-motion: reduce" in css
+
+
+def test_stage2_photos_descriptions_reminders_and_wishlist(auth_client):
+    import io
+
+    owner_c, app = auth_client
+
+    # Reject fake image (txt renamed to .jpg -> magic bytes check fails!)
+    bad_img = post_with_csrf(
+        owner_c,
+        "/products",
+        {
+            "name": "Fake Photo Bun",
+            "cost": "10",
+            "price": "20",
+            "stock": "0",
+            "image": (io.BytesIO(b"not really an image"), "fake.jpg"),
+        },
+        page="/products",
+        follow_redirects=True,
+    )
+    assert b"do not match a valid JPG, PNG, or WebP" in bad_img.data
+
+    # Valid minimal PNG upload + description + stock=0 (Out of stock)
+    png_bytes = (
+        b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
+        b"\x08\x02\x00\x00\x00\x90wS\xde\x00\x00\x00\x0cIDATx\x9cc\xf8\xcf\xc0"
+        b"\x00\x00\x03\x01\x01\x00\x18\xdd\x8d\xb0\x00\x00\x00\x00IEND\xaeB`\x82"
+    )
+    ok_add = post_with_csrf(
+        owner_c,
+        "/products",
+        {
+            "name": "Photo Croissant",
+            "cost": "20",
+            "price": "45",
+            "stock": "0",
+            "dietary_type": "egg",
+            "description": "Flaky butter pastry baked every morning",
+            "image": (io.BytesIO(png_bytes), "croissant.png"),
+        },
+        page="/products",
+        follow_redirects=True,
+    )
+    assert b"Added Photo Croissant" in ok_add.data
+
+    # Also add a product WITHOUT a photo -> should render clearly labelled placeholder
+    post_with_csrf(
+        owner_c,
+        "/products",
+        {"name": "Plain Bun", "cost": "5", "price": "15", "stock": "5", "description": "Soft milk bun"},
+        page="/products",
+    )
+
+    con = sqlite3.connect(app.config["DB"])
+    crois_id, img_name = con.execute(
+        "SELECT id, image_path FROM products WHERE name='Photo Croissant'"
+    ).fetchone()
+    bun_id = con.execute("SELECT id FROM products WHERE name='Plain Bun'").fetchone()[0]
+    con.close()
+    assert img_name and img_name.endswith(".png") and "croissant" not in img_name
+
+    # Serving uploaded image works with nosniff; path traversal blocked (404)
+    img_resp = owner_c.get(f"/uploads/products/{img_name}")
+    assert img_resp.status_code == 200
+    assert img_resp.headers.get("X-Content-Type-Options") == "nosniff"
+    assert owner_c.get("/uploads/products/../../app.py").status_code == 404
+
+    # Public /shop shows photo, description, Out of stock + disabled button, and placeholder for Plain Bun
+    guest_shop = app.test_client().get("/shop").data.decode("utf-8")
+    assert f"/uploads/products/{img_name}" in guest_shop
+    assert "Flaky butter pastry baked every morning" in guest_shop
+    assert "Photo placeholder" in guest_shop
+    assert "Out of stock" in guest_shop
+    assert "Remind me" in guest_shop
+
+    # Register Customer A and Customer B (test wishlist isolation & one-time reminder!)
+    ca = app.test_client()
+    cb = app.test_client()
+    for cli, name, email, phone in (
+        (ca, "Wish Alice", "wa@example.com", "9111122221"),
+        (cb, "Wish Bob", "wb@example.com", "9111122222"),
+    ):
+        cli.post(
+            "/customer/register",
+            data={
+                "csrf_token": get_csrf(cli, "/customer/register"),
+                "name": name,
+                "email": email,
+                "phone": phone,
+                "password": "password123",
+                "confirm_password": "password123",
+            },
+        )
+
+    # Alice saves Photo Croissant to wishlist; Bob must NOT see it on his /wishlist!
+    ca.post(
+        f"/wishlist/toggle/{crois_id}",
+        data={"csrf_token": get_csrf(ca, "/shop"), "next": "/shop"},
+        follow_redirects=True,
+    )
+    assert "Photo Croissant" in ca.get("/wishlist").data.decode("utf-8")
+    assert "Photo Croissant" not in cb.get("/wishlist").data.decode("utf-8")
+
+    # Alice sets Remind me on out-of-stock Photo Croissant (duplicate request deduplicated)
+    r_rem1 = ca.post(
+        f"/products/{crois_id}/remind",
+        data={"csrf_token": get_csrf(ca, "/shop"), "next": "/shop"},
+        follow_redirects=True,
+    )
+    assert b"notify you in the app once" in r_rem1.data
+    r_rem2 = ca.post(
+        f"/products/{crois_id}/remind",
+        data={"csrf_token": get_csrf(ca, "/shop"), "next": "/shop"},
+        follow_redirects=True,
+    )
+    assert b"already have a restock reminder" in r_rem2.data
+
+    # Owner restocks 0 -> 5 -> sends ONE notification to Alice (and zero to Bob!)
+    post_with_csrf(owner_c, f"/products/{crois_id}/restock", {"qty": "5"}, page="/products")
+    # Restock AGAIN (5 -> 10) -> must NOT send a duplicate alert!
+    post_with_csrf(owner_c, f"/products/{crois_id}/restock", {"qty": "5"}, page="/products")
+
+    con = sqlite3.connect(app.config["DB"])
+    notif_count = con.execute("SELECT COUNT(*) FROM customer_notifications").fetchone()[0]
+    con.close()
+    assert notif_count == 1
+
+    # Alice sees alert on /shop and /customer/account; dismissing clears it
+    alice_shop = ca.get("/shop").data.decode("utf-8")
+    assert "Restock Alerts (1)" in alice_shop
+    assert "Photo Croissant" in alice_shop and "back in stock" in alice_shop
+    assert "Restock Alerts" not in cb.get("/shop").data.decode("utf-8")
+
+    ca.post(
+        "/notifications/read",
+        data={"csrf_token": get_csrf(ca, "/customer/account"), "next": "/customer/account"},
+    )
+    assert "Restock Alerts" not in ca.get("/customer/account").data.decode("utf-8")
+
+    # Remove from wishlist toggles cleanly
+    ca.post(
+        f"/wishlist/toggle/{crois_id}",
+        data={"csrf_token": get_csrf(ca, "/wishlist"), "next": "/wishlist"},
+    )
+    wl_after = ca.get("/wishlist").data.decode("utf-8")
+    assert "Your wishlist is empty" in wl_after
+    assert "Removed" in wl_after
+    assert bun_id > 0
+
+
+def test_stage3_cart_api_stepper_and_floating_bar(auth_client):
+    owner_c, app = auth_client
+    post_with_csrf(
+        owner_c,
+        "/products",
+        {"name": "Crispy Puff", "cost": "10", "price": "25", "stock": "3", "dietary_type": "eggless"},
+    )
+    con = sqlite3.connect(app.config["DB"])
+    pid = con.execute("SELECT id FROM products WHERE name='Crispy Puff'").fetchone()[0]
+    con.close()
+
+    # Owner blocked from customer cart API (403)
+    owner_csrf = get_csrf(owner_c, "/products")
+    assert owner_c.post(
+        "/cart/api/set",
+        headers={"X-CSRF-Token": owner_csrf},
+        json={"product_id": pid, "qty": 1},
+    ).status_code == 403
+
+    guest = app.test_client()
+    csrf = get_csrf(guest, "/shop")
+    # Initial shop shows floating '+' button and hidden floating cart bar
+    shop_0 = guest.get("/shop").data.decode("utf-8")
+    assert f'data-cart-add="{pid}"' in shop_0
+    assert 'id="floating-cart-bar"' in shop_0
+    assert "is-hidden" in shop_0
+
+    # Add qty 1 -> returns ok, qty=1, cart_count=1, thumbs populated, zero cost leakage
+    r1 = guest.post(
+        "/cart/api/set",
+        headers={"X-CSRF-Token": csrf},
+        json={"product_id": pid, "qty": 1},
+    )
+    assert r1.status_code == 200
+    d1 = r1.get_json()
+    assert d1["ok"] is True and d1["qty"] == 1 and d1["cart_count"] == 1
+    assert "cost" not in str(d1)
+    assert d1["thumbs"][0]["name"] == "Crispy Puff"
+
+    # Reloading /shop renders '− 1 +' stepper AND visible floating bottom CART bar!
+    shop_1 = guest.get("/shop").data.decode("utf-8")
+    assert "fab-stepper" in shop_1
+    assert f'data-cart-qty="{pid}"' in shop_1
+    assert "1 ITEM" in shop_1
+
+    # Trying qty 99 clamps to live stock (3) with warning
+    r_max = guest.post(
+        "/cart/api/set",
+        headers={"X-CSRF-Token": csrf},
+        json={"product_id": pid, "qty": 99},
+    )
+    dm = r_max.get_json()
+    assert dm["ok"] is True and dm["qty"] == 3 and dm["warning"] is not None
+
+    # Setting qty 0 removes from cart cleanly
+    r0 = guest.post(
+        "/cart/api/set",
+        headers={"X-CSRF-Token": csrf},
+        json={"product_id": pid, "qty": 0},
+    )
+    assert r0.get_json()["cart_count"] == 0
+
+
+def test_stage4_preorders_and_customer_cancellation(auth_client):
+    from datetime import datetime, timedelta
+    owner_c, app = auth_client
+    post_with_csrf(
+        owner_c,
+        "/products",
+        {"name": "Event Truffle Cake", "cost": "200", "price": "500", "stock": "2", "dietary_type": "eggless"},
+    )
+    con = sqlite3.connect(app.config["DB"])
+    pid = con.execute("SELECT id FROM products WHERE name='Event Truffle Cake'").fetchone()[0]
+    con.close()
+
+    # Owner sets preorder_notice_hours = 48 in /settings
+    post_with_csrf(
+        owner_c,
+        "/settings",
+        {
+            "form_kind": "loyalty",
+            "category_window_days": "90",
+            "star_min_orders": "10",
+            "star_min_spend": "5000",
+            "regular_min_orders": "4",
+            "bulk_min_items": "25",
+            "star_plan_price": "499",
+            "star_plan_days": "365",
+            "preorder_notice_hours": "48",
+        },
+        page="/settings",
+    )
+
+    # Register two customers
+    ca = app.test_client()
+    ca.post(
+        "/customer/register",
+        data={
+            "csrf_token": get_csrf(ca, "/customer/register"),
+            "name": "Priya Event",
+            "email": "priya.event@example.com",
+            "phone": "9888811111",
+            "password": "eventpass123",
+            "confirm_password": "eventpass123",
+        },
+    )
+    cb = app.test_client()
+    cb.post(
+        "/customer/register",
+        data={
+            "csrf_token": get_csrf(cb, "/customer/register"),
+            "name": "Other Buyer",
+            "email": "other.event@example.com",
+            "phone": "9888822222",
+            "password": "eventpass456",
+            "confirm_password": "eventpass456",
+        },
+    )
+
+    # Put all 2 cakes in Priya's cart
+    post_with_csrf(ca, "/cart/add", {"product_id": str(pid), "qty": "2"}, page="/shop")
+
+    # 1) Too-soon pre-order (12 hours ahead < 48 hours notice) MUST be rejected
+    soon_str = (datetime.now() + timedelta(hours=12)).strftime("%Y-%m-%dT%H:%M")
+    r_soon = post_with_csrf(
+        ca,
+        "/checkout",
+        {
+            "fulfillment_type": "pickup",
+            "payment_method": "cash_on_pickup",
+            "delivery_phone": "9888811111",
+            "is_preorder": "1",
+            "scheduled_for": soon_str,
+        },
+        page="/checkout",
+    )
+    assert b"at least 48 hours" in r_soon.data
+    con = sqlite3.connect(app.config["DB"])
+    assert con.execute("SELECT stock FROM products WHERE id=?", (pid,)).fetchone()[0] == 2
+    con.close()
+
+    # 2) Valid pre-order (72 hours ahead) succeeds
+    later_str = (datetime.now() + timedelta(hours=72)).strftime("%Y-%m-%dT%H:%M")
+    r_ok = post_with_csrf(
+        ca,
+        "/checkout",
+        {
+            "fulfillment_type": "pickup",
+            "payment_method": "cash_on_pickup",
+            "delivery_phone": "9888811111",
+            "is_preorder": "1",
+            "scheduled_for": later_str,
+        },
+        page="/checkout",
+        follow_redirects=True,
+    )
+    ok_html = r_ok.data.decode("utf-8")
+    assert "Event Pre-Order" in ok_html
+    assert later_str.replace("T", " ") in ok_html
+    assert "Cancel Order" in ok_html
+
+    con = sqlite3.connect(app.config["DB"])
+    bill_id, is_pre, sched = con.execute(
+        "SELECT id, is_preorder, scheduled_for FROM bills ORDER BY id DESC LIMIT 1"
+    ).fetchone()
+    assert is_pre == 1 and sched == later_str
+    assert con.execute("SELECT stock FROM products WHERE id=?", (pid,)).fetchone()[0] == 0
+    con.close()
+
+    # Check my_orders, download bill, and admin_orders display pre-order info
+    assert "Pre-order" in ca.get("/my-orders").data.decode("utf-8")
+    assert "Event Pre-Order For" in ca.get(f"/my-orders/{bill_id}/download").data.decode("utf-8")
+    assert "Pre-order" in owner_c.get("/admin/orders").data.decode("utf-8")
+
+    # Other customer cannot cancel Priya's order (404); owner blocked (403)
+    assert cb.post(
+        f"/my-orders/{bill_id}/cancel",
+        data={"csrf_token": get_csrf(cb, "/shop")},
+    ).status_code == 404
+    assert owner_c.post(
+        f"/my-orders/{bill_id}/cancel",
+        data={"csrf_token": get_csrf(owner_c, "/admin/orders")},
+    ).status_code == 403
+
+    # Priya cancels while 'new' -> stock restored from 0 -> 2 ONCE
+    c_resp = post_with_csrf(
+        ca,
+        f"/my-orders/{bill_id}/cancel",
+        {"reason": "Date postponed"},
+        page=f"/my-orders/{bill_id}",
+        follow_redirects=True,
+    )
+    assert b"cancelled" in c_resp.data.lower()
+    con = sqlite3.connect(app.config["DB"])
+    st, ord_st, c_by, stock_after = con.execute(
+        "SELECT b.status, b.order_status, b.cancelled_by, p.stock FROM bills b, products p WHERE b.id=? AND p.id=?",
+        (bill_id, pid),
+    ).fetchone()
+    con.close()
+    assert (st, ord_st, c_by, stock_after) == ("voided", "cancelled", "customer", 2)
+
+    # Double-cancelling does NOT double-restore stock
+    post_with_csrf(ca, f"/my-orders/{bill_id}/cancel", {}, page=f"/my-orders/{bill_id}")
+    con = sqlite3.connect(app.config["DB"])
+    assert con.execute("SELECT stock FROM products WHERE id=?", (pid,)).fetchone()[0] == 2
+    con.close()
+
+    # 3) Paid order cancelled while 'new' records refund_due_amount & refund_status='pending'
+    post_with_csrf(ca, "/cart/add", {"product_id": str(pid), "qty": "1"}, page="/shop")
+    post_with_csrf(
+        ca,
+        "/checkout",
+        {
+            "fulfillment_type": "pickup",
+            "payment_method": "cash_on_pickup",
+            "delivery_phone": "9888811111",
+        },
+        page="/checkout",
+    )
+    con = sqlite3.connect(app.config["DB"])
+    paid_id, paid_total = con.execute("SELECT id, total FROM bills ORDER BY id DESC LIMIT 1").fetchone()
+    with con:
+        con.execute("UPDATE bills SET payment_method='razorpay', payment_status='paid' WHERE id=?", (paid_id,))
+    con.close()
+
+    p_cancel = post_with_csrf(
+        ca,
+        f"/my-orders/{paid_id}/cancel",
+        {"reason": "Change of plan"},
+        page=f"/my-orders/{paid_id}",
+        follow_redirects=True,
+    )
+    p_html = p_cancel.data.decode("utf-8")
+    assert "Refund Pending" in p_html
+    assert "manually" in p_html.lower()
+    con = sqlite3.connect(app.config["DB"])
+    rdue, rstat = con.execute(
+        "SELECT refund_due_amount, refund_status FROM bills WHERE id=?", (paid_id,)
+    ).fetchone()
+    con.close()
+    assert abs(rdue - paid_total) < 0.01 and rstat == "pending"
+
+    # Owner marks refund done
+    assert "Mark Refund Done" in owner_c.get("/admin/orders").data.decode("utf-8")
+    post_with_csrf(
+        owner_c,
+        f"/admin/orders/{paid_id}/refund-done",
+        {"next": "/admin/orders"},
+        page="/admin/orders",
+    )
+    con = sqlite3.connect(app.config["DB"])
+    rstat2, pstat2, rcomp = con.execute(
+        "SELECT refund_status, payment_status, refund_completed_at FROM bills WHERE id=?", (paid_id,)
+    ).fetchone()
+    con.close()
+    assert (rstat2, pstat2) == ("completed", "refunded") and rcomp is not None
+
+    # 4) Once preparation starts ('preparing'), customer cancellation MUST be blocked
+    post_with_csrf(ca, "/cart/add", {"product_id": str(pid), "qty": "1"}, page="/shop")
+    post_with_csrf(
+        ca,
+        "/checkout",
+        {
+            "fulfillment_type": "pickup",
+            "payment_method": "cash_on_pickup",
+            "delivery_phone": "9888811111",
+        },
+        page="/checkout",
+    )
+    con = sqlite3.connect(app.config["DB"])
+    prep_id = con.execute("SELECT id FROM bills ORDER BY id DESC LIMIT 1").fetchone()[0]
+    con.close()
+    post_with_csrf(
+        owner_c,
+        f"/admin/orders/{prep_id}/status",
+        {"new_status": "preparing", "next": "/admin/orders"},
+        page="/admin/orders",
+    )
+    assert "Cancel Order" not in ca.get(f"/my-orders/{prep_id}").data.decode("utf-8")
+    blocked = post_with_csrf(
+        ca,
+        f"/my-orders/{prep_id}/cancel",
+        {"reason": "Too late"},
+        page=f"/my-orders/{prep_id}",
+        follow_redirects=True,
+    )
+    assert b"Preparation has already started" in blocked.data
+    con = sqlite3.connect(app.config["DB"])
+    st_prep, ord_prep, stock_prep = con.execute(
+        "SELECT b.status, b.order_status, p.stock FROM bills b, products p WHERE b.id=? AND p.id=?",
+        (prep_id, pid),
+    ).fetchone()
+    con.close()
+    assert (st_prep, ord_prep, stock_prep) == ("active", "preparing", 1)
+
+
+def test_stage5_online_charges_and_reports(auth_client, monkeypatch):
+    import payments
+    from app import build_plain_text_receipt, build_whatsapp_share_url
+
+    owner_c, app = auth_client
+    post_with_csrf(
+        owner_c,
+        "/products",
+        {"name": "Honey Almond Cake", "cost": "80", "price": "200", "stock": "20", "dietary_type": "eggless"},
+    )
+    con = sqlite3.connect(app.config["DB"])
+    pid = con.execute("SELECT id FROM products WHERE name='Honey Almond Cake'").fetchone()[0]
+    con.close()
+
+    # In-store bill has ZERO platform/delivery fees!
+    post_with_csrf(
+        owner_c,
+        "/billing",
+        {
+            "day": date.today().isoformat(),
+            "discount_type": "percent",
+            "discount_value": "0",
+            "tax_percent": "0",
+            f"q{pid}": "1",
+        },
+        page="/billing",
+    )
+    con = sqlite3.connect(app.config["DB"])
+    in_id, in_pf, in_df, in_tot = con.execute(
+        "SELECT id, platform_fee, delivery_fee, total FROM bills ORDER BY id DESC LIMIT 1"
+    ).fetchone()
+    con.close()
+    assert (in_pf, in_df, in_tot) == (0.0, 0.0, 200.0)
+
+    # Owner configures fees: platform=7, delivery=40, free_delivery_min=500
+    post_with_csrf(
+        owner_c,
+        "/settings",
+        {
+            "form_kind": "loyalty",
+            "category_window_days": "90",
+            "star_min_orders": "10",
+            "star_min_spend": "5000",
+            "regular_min_orders": "4",
+            "bulk_min_items": "25",
+            "star_plan_price": "499",
+            "star_plan_days": "365",
+            "preorder_notice_hours": "24",
+            "platform_fee": "7",
+            "delivery_fee": "40",
+            "free_delivery_min": "500",
+        },
+        page="/settings",
+    )
+
+    cust = app.test_client()
+    cust.post(
+        "/customer/register",
+        data={
+            "csrf_token": get_csrf(cust, "/customer/register"),
+            "name": "Ravi Fees",
+            "email": "ravi.fees@example.com",
+            "phone": "9888877777",
+            "password": "feespassword",
+            "confirm_password": "feespassword",
+        },
+    )
+
+    # Add 1 cake (₹200 < ₹500 free delivery min)
+    r_api = cust.post(
+        "/cart/api/set",
+        headers={"X-CSRF-Token": get_csrf(cust, "/shop")},
+        json={"product_id": pid, "qty": 1},
+    )
+    d_api = r_api.get_json()
+    assert d_api["free_delivery_unlocked"] is False
+    assert abs(d_api["amount_to_free_delivery"] - 300.0) < 0.01
+
+    shop_html = cust.get("/shop").data.decode("utf-8")
+    assert "₹300.00" in shop_html and "free delivery" in shop_html.lower()
+    cart_html = cust.get("/cart").data.decode("utf-8")
+    assert "₹300.00" in cart_html and "free delivery" in cart_html.lower()
+    assert "Platform fee" in cart_html and "₹7.00" in cart_html and "₹40.00" in cart_html
+    co_html = cust.get("/checkout").data.decode("utf-8")
+    assert "₹300.00" in co_html and "Platform fee" in co_html
+
+    # 1) Delivery order below threshold is ACCEPTED with platform_fee=7 & delivery_fee=40
+    tax_pct = float(app.config["ONLINE_TAX_PERCENT"])
+    expected_tax_1 = round(200.0 * tax_pct / 100.0, 2)
+    expected_tot_1 = round(200.0 + expected_tax_1 + 7.0 + 40.0, 2)
+    post_with_csrf(
+        cust,
+        "/checkout",
+        {
+            "fulfillment_type": "delivery",
+            "payment_method": "razorpay",
+            "delivery_phone": "9888877777",
+            "delivery_address": "12 Temple Street, Vijayawada",
+        },
+        page="/checkout",
+    )
+    con = sqlite3.connect(app.config["DB"])
+    con.row_factory = sqlite3.Row
+    b1 = con.execute("SELECT * FROM bills ORDER BY id DESC LIMIT 1").fetchone()
+    b1_items = con.execute("SELECT * FROM bill_items WHERE bill_id=?", (b1["id"],)).fetchall()
+    con.close()
+    assert abs(b1["platform_fee"] - 7.0) < 0.01
+    assert abs(b1["delivery_fee"] - 40.0) < 0.01
+    assert abs(b1["total"] - expected_tot_1) < 0.01
+
+    # Verify Razorpay order amount includes fees in paise!
+    captured = {}
+    monkeypatch.setattr(
+        payments,
+        "get_razorpay_config",
+        lambda: {"configured": True, "key_id": "rzp_test_dummy", "key_secret": "dummy", "error": ""},
+    )
+
+    def fake_rzp_order(amount_paise, receipt, notes):
+        captured["amount_paise"] = amount_paise
+        return True, {"id": "order_test_fees_1"}
+
+    monkeypatch.setattr(payments, "create_razorpay_order", fake_rzp_order)
+    rz_resp = cust.post(
+        f"/my-orders/{b1['id']}/razorpay/order",
+        headers={"X-CSRF-Token": get_csrf(cust, f"/my-orders/{b1['id']}")},
+    )
+    assert rz_resp.status_code == 200
+    assert captured["amount_paise"] == int(round(expected_tot_1 * 100))
+
+    # Every bill representation shows Platform fee & Delivery fee separately
+    for html in (
+        cust.get(f"/my-orders/{b1['id']}").data.decode("utf-8"),
+        cust.get(f"/my-orders/{b1['id']}/download").data.decode("utf-8"),
+        owner_c.get(f"/bills/{b1['id']}").data.decode("utf-8"),
+    ):
+        assert "Platform fee" in html and "₹7.00" in html
+        assert "Delivery fee" in html and "₹40.00" in html
+    plain = build_plain_text_receipt(b1, b1_items, "SARANYA BAKERY", "CAP")
+    wa_url = build_whatsapp_share_url(b1, b1_items, "SARANYA BAKERY", "9888877777")
+    assert "Platform Fee: ₹7.00" in plain and "Delivery Fee: ₹40.00" in plain
+    assert "Platform" in wa_url and "Delivery" in wa_url
+
+    # 2) Pickup order has platform_fee=7, delivery_fee=0
+    post_with_csrf(cust, "/cart/add", {"product_id": str(pid), "qty": "1"}, page="/shop")
+    post_with_csrf(
+        cust,
+        "/checkout",
+        {
+            "fulfillment_type": "pickup",
+            "payment_method": "cash_on_pickup",
+            "delivery_phone": "9888877777",
+        },
+        page="/checkout",
+    )
+    con = sqlite3.connect(app.config["DB"])
+    b2_pf, b2_df = con.execute("SELECT platform_fee, delivery_fee FROM bills ORDER BY id DESC LIMIT 1").fetchone()
+    con.close()
+    assert (b2_pf, b2_df) == (7.0, 0.0)
+
+    # 3) Delivery order >= ₹500 (3 cakes = ₹600) unlocks FREE delivery!
+    post_with_csrf(cust, "/cart/add", {"product_id": str(pid), "qty": "3"}, page="/shop")
+    assert "Free delivery unlocked" in cust.get("/cart").data.decode("utf-8")
+    post_with_csrf(
+        cust,
+        "/checkout",
+        {
+            "fulfillment_type": "delivery",
+            "payment_method": "razorpay",
+            "delivery_phone": "9888877777",
+            "delivery_address": "12 Temple Street, Vijayawada",
+        },
+        page="/checkout",
+    )
+    con = sqlite3.connect(app.config["DB"])
+    b3_id, b3_pf, b3_df = con.execute("SELECT id, platform_fee, delivery_fee FROM bills ORDER BY id DESC LIMIT 1").fetchone()
+    con.close()
+    assert (b3_pf, b3_df) == (7.0, 0.0)
+    assert "Free" in cust.get(f"/my-orders/{b3_id}").data.decode("utf-8")
+
+    # 4) Changing fee settings later MUST NOT change old bills!
+    post_with_csrf(
+        owner_c,
+        "/settings",
+        {
+            "form_kind": "loyalty",
+            "category_window_days": "90",
+            "star_min_orders": "10",
+            "star_min_spend": "5000",
+            "regular_min_orders": "4",
+            "bulk_min_items": "25",
+            "star_plan_price": "499",
+            "star_plan_days": "365",
+            "preorder_notice_hours": "24",
+            "platform_fee": "99",
+            "delivery_fee": "99",
+            "free_delivery_min": "9999",
+        },
+        page="/settings",
+    )
+    con = sqlite3.connect(app.config["DB"])
+    old_in = con.execute("SELECT platform_fee, delivery_fee FROM bills WHERE id=?", (in_id,)).fetchone()
+    old_b1 = con.execute("SELECT platform_fee, delivery_fee, total FROM bills WHERE id=?", (b1["id"],)).fetchone()
+    con.close()
+    assert old_in == (0.0, 0.0)
+    assert old_b1 == (7.0, 40.0, expected_tot_1)
+
+    # 5) /reports keeps product profit exact & shows fees separately!
+    rep_html = owner_c.get("/reports?preset=7").data.decode("utf-8")
+    # Sold 1+1+1+3 = 6 cakes @ price 200 (sales 1200), cost 80 (cost 480) -> Profit 720.00!
+    assert "₹1,200.00" in rep_html
+    assert "₹480.00" in rep_html
+    assert "Profit ₹720.00" in rep_html
+    # Platform fees: 0 + 7 + 7 + 7 = ₹21.00; Delivery fees: 0 + 40 + 0 + 0 = ₹40.00
+    assert "Platform Fees Collected" in rep_html and "₹21.00" in rep_html
+    assert "Delivery Fees Collected" in rep_html and "₹40.00" in rep_html
+    assert "Grand Total Collected" in rep_html
