@@ -687,6 +687,10 @@ def create_app() -> Flask:
     application.config["SESSION_COOKIE_SECURE"] = (
         os.environ.get("BAKERY_SECURE_COOKIE") == "1"
     )
+    if os.environ.get("BAKERY_TRUST_PROXY") == "1":
+        from werkzeug.middleware.proxy_fix import ProxyFix
+
+        application.wsgi_app = ProxyFix(application.wsgi_app, x_for=1, x_proto=1, x_host=1)
     application.config["LOGIN_ATTEMPTS"] = {}
     application.config["LOGIN_MAX_ATTEMPTS"] = 5
     application.config["LOGIN_LOCKOUT_SECONDS"] = 300
@@ -920,7 +924,11 @@ def create_app() -> Flask:
     def get_db() -> sqlite3.Connection:
         con = getattr(g, "db", None)
         if con is None:
-            con = sqlite3.connect(application.config["DB"], isolation_level=None, timeout=5.0)
+            db_path = application.config["DB"]
+            parent = os.path.dirname(db_path)
+            if parent:
+                os.makedirs(parent, exist_ok=True)
+            con = sqlite3.connect(db_path, isolation_level=None, timeout=5.0)
             con.row_factory = sqlite3.Row
             con.execute("PRAGMA foreign_keys = ON")
             con.execute("PRAGMA busy_timeout = 5000")
@@ -1795,6 +1803,10 @@ def create_app() -> Flask:
                 flash("Password reset successfully. Please sign in.", "success")
                 return redirect(url_for("customer_login"))
         return render_template("reset_password.html", portal="customer", username=row["username"])
+
+    @application.route("/health")
+    def health():
+        return jsonify({"ok": True}), 200
 
     @application.route("/shop")
     def shop():
