@@ -29,6 +29,13 @@
 </div>
 {% endif %}
 
+<div class="preset-pills" role="navigation" aria-label="Filter bulk menu by gathering type">
+  <a href="{{ url_for('bulk_orders') }}" class="preset-pill {{ 'active' if active_category == 'all' }}">All Gatherings</a>
+  {% for ckey, clabel in bulk_categories %}
+    <a href="{{ url_for('bulk_orders', category=ckey) }}" class="preset-pill {{ 'active' if active_category == ckey }}">{{ clabel }}</a>
+  {% endfor %}
+</div>
+
 {% if bulk_items %}
 <div class="bulk-grid" style="display:grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 310px), 1fr)); gap: 16px;">
   {% for item in bulk_items %}
@@ -45,6 +52,7 @@
     </div>
 
     <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+      <span class="badge badge-regular">{{ item.bulk_category_label }}</span>
       {% if item.dietary_type == 'eggless' %}
         <span class="diet-chip diet-eggless">Eggless</span>
       {% elif item.dietary_type == 'egg' %}

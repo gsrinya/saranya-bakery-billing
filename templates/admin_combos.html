@@ -10,7 +10,7 @@
 </div>
 
 <p class="muted" style="margin-top:-4px;">
-  Create bundles of <strong>2 or more products</strong> grouped by occasion (For 1, For 2, Parties, House Parties, Other Events).
+  Create bundles of <strong>2 or more products</strong> grouped by occasion (Combo for 1 Person, Combo for 2 People, Parties, House Parties, Other Events).
   Component stock is deducted automatically on every sale and restored on void/cancel. Past bills never change when a combo is edited or deleted.
 </p>
 
@@ -38,7 +38,16 @@
         Combo price (₹)
         <input type="number" name="combo_price" min="0.01" step="0.01" inputmode="decimal" placeholder="85.00" required>
       </label>
+      <label class="field">
+        Pre-order notice (hours)
+        <input type="number" name="notice_hours" min="0" max="720" step="1" value="24">
+      </label>
     </div>
+
+    <label style="display:inline-flex; align-items:center; gap:8px; font-weight:600; cursor:pointer;">
+      <input type="checkbox" name="allow_preorder" value="1" checked style="width:18px; height:18px;">
+      Allow Event Pre-Order when a combo item is out of stock (made fresh in time)
+    </label>
 
     <label class="field">
       Short description (optional)
@@ -48,7 +57,7 @@
     <div>
       <strong style="display:block; margin-bottom:6px;">Included items (pick 2 or more different products)</strong>
       <div id="combo-rows" class="form-stack" style="gap:8px;">
-        {% for idx in range(4) %}
+        {% for idx in range(5) %}
         <div class="form-grid" style="grid-template-columns: 1fr 120px; align-items:end;">
           <label class="field">
             Product {{ idx + 1 }}{% if idx >= 2 %} (optional){% endif %}
@@ -109,7 +118,10 @@
           <td data-label="Regular" class="num">{{ c.regular_total|inr }}</td>
           <td data-label="Cost" class="num">{{ c.total_cost|inr }}</td>
           <td data-label="Combo price" class="num"><strong>{{ c.combo_price|inr }}</strong></td>
-          <td data-label="Avail." class="num"><span class="badge {{ 'low' if c.available_combos <= 2 else 'ok' }}">{{ c.available_combos }}</span></td>
+          <td data-label="Avail." class="num">
+            <span class="badge {{ 'low' if c.available_combos <= 2 else 'ok' }}">{{ c.available_combos }}</span>
+            {% if c.allow_preorder %}<div class="muted" style="font-size:0.7rem;">Pre-order OK ({{ c.notice_hours }}h)</div>{% endif %}
+          </td>
           <td data-label="Status">
             {% if c.is_active %}<span class="badge ok">Active</span>{% else %}<span class="badge">Paused</span>{% endif %}
           </td>

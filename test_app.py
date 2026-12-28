@@ -4222,3 +4222,193 @@ def test_stage5_online_charges_and_reports(auth_client, monkeypatch):
     assert "Platform Fees Collected" in rep_html and "₹21.00" in rep_html
     assert "Delivery Fees Collected" in rep_html and "₹40.00" in rep_html
     assert "Grand Total Collected" in rep_html
+
+
+def test_menu_update_combos_bulk_gatherings_and_preorder_combo(auth_client):
+    from datetime import datetime, timedelta
+    from seed import seed_database, seed_menu_update
+
+    owner_c, app = auth_client
+    db_path = app.config["DB"]
+    seed_database(db_path)
+    res1 = seed_menu_update(db_path)
+    assert res1["products_added"] == 13
+    assert res1["regular_combos_added"] == 8
+    assert res1["bulk_combos_added"] == 6
+    # Repeat run is 100% idempotent
+    res2 = seed_menu_update(db_path)
+    assert res2 == {"products_added": 0, "regular_combos_added": 0, "bulk_combos_added": 0}
+
+    # Renamed menu groups AND "Other Events" KEPT on /, /shop, /admin/combos
+    for url in ("/", "/shop"):
+        html = app.test_client().get(url).data.decode("utf-8")
+        assert "Combo for 1 Person" in html
+        assert "Combo for 2 People" in html
+        assert "Parties" in html
+        assert "House Parties" in html
+        assert "Other Events" in html
+    ac_html = owner_c.get("/admin/combos").data.decode("utf-8")
+    assert "Combo for 1 Person" in ac_html and "Other Events" in ac_html
+
+    # Selecting Other Events shows ALL 5 Events FIRST, and THEN the combos for each event!
+    oe_html = app.test_client().get("/shop?group=other_events").data.decode("utf-8")
+    idx_header = oe_html.index("All Events &amp; Gatherings")
+    for ev_label in (
+        "College &amp; School Functions",
+        "Office Meetings",
+        "Weddings &amp; Receptions",
+        "Religious &amp; Community Gatherings",
+        "Birthday &amp; Anniversary Functions",
+    ):
+        assert ev_label in oe_html, f"Missing event card: {ev_label}"
+    assert idx_header < oe_html.index("College &amp; School Functions — Combos")
+    assert oe_html.index("College &amp; School Functions — Combos") < oe_html.index("Student Snack Box")
+    assert oe_html.index("Office Meetings — Combos") < oe_html.index("Executive Meeting Break")
+    assert oe_html.index("Weddings &amp; Receptions — Combos") < oe_html.index("Wedding Tiered Cake &amp; Sweets")
+    assert oe_html.index("Religious &amp; Community Gatherings — Combos") < oe_html.index("Prasadam &amp; Savoury Pack")
+    assert oe_html.index("Birthday &amp; Anniversary Functions — Combos") < oe_html.index("Celebration Party Pack")
+    # Filtering by single event inside Other Events works
+    oe_wed = app.test_client().get("/shop?group=other_events&event=weddings_receptions").data.decode("utf-8")
+    assert "Wedding Tiered Cake &amp; Sweets" in oe_wed
+    assert "Student Snack Box" not in oe_wed
+
+    # Shop shows all 8 new regular combos
+    shop_html = app.test_client().get("/shop").data.decode("utf-8")
+    for cname in (
+        "Quick Puff &amp; Coffee",
+        "Cupcake Tea Break",
+        "Duo Sandwich &amp; Coffee",
+        "Duo Pastry &amp; Tea",
+        "Classic Party Feast (10 people)",
+        "Cupcake &amp; Pizza Party (10 people)",
+        "Cozy House Party Box (6 people)",
+        "Sandwich &amp; Brownie Night (6 people)",
+    ):
+        assert cname in shop_html, f"Missing combo: {cname}"
+
+    # Bulk Orders menu shows all 5 gathering categories and filters cleanly
+    bulk_all = app.test_client().get("/bulk-orders").data.decode("utf-8")
+    for cat_label in (
+        "College &amp; School Functions",
+        "Office Meetings",
+        "Weddings &amp; Receptions",
+        "Religious &amp; Community Gatherings",
+        "Birthday &amp; Anniversary Functions",
+    ):
+        assert cat_label in bulk_all, f"Missing bulk category: {cat_label}"
+    wed_html = app.test_client().get("/bulk-orders?category=weddings_receptions").data.decode("utf-8")
+    assert "Wedding Tiered Cake &amp; Sweets" in wed_html
+    assert "Student Snack Box" not in wed_html
+
+    # Owner can EDIT a bulk combo (price, min qty, notice, category, components)
+    con = sqlite3.connect(db_path)
+    sb_id = con.execute("SELECT id FROM combos WHERE name='Student Snack Box' AND menu_scope='bulk'").fetchone()[0]
+    puff_id = con.execute("SELECT id FROM products WHERE name='Veg Puff'").fetchone()[0]
+    juice_id = con.execute("SELECT id FROM products WHERE name='Fruit Juice Box'").fetchone()[0]
+    con.close()
+    assert f"/admin/bulk/items/{sb_id}/edit" in owner_c.get("/admin/bulk").data.decode("utf-8")
+    post_with_csrf(
+        owner_c,
+        f"/admin/bulk/items/{sb_id}/edit",
+        {
+            "name": "Student Snack Box Plus",
+            "description": "Updated school snack box",
+            "bulk_category": "college_school",
+            "combo_price": "75.00",
+            "min_qty": "20",
+            "notice_hours": "36",
+            "is_active": "1",
+            "item_pid": [str(puff_id), str(juice_id)],
+            "item_qty": ["2", "1"],
+        },
+        page=f"/admin/bulk/items/{sb_id}/edit",
+    )
+    con = sqlite3.connect(db_path)
+    edited = con.execute("SELECT name, combo_price, min_qty, notice_hours FROM combos WHERE id=?", (sb_id,)).fetchone()
+    con.close()
+    assert edited == ("Student Snack Box Plus", 75.0, 20, 36)
+
+    # Out-of-stock combo pre-order rule:
+    # Make 'Quick Puff & Coffee' out of stock by setting Cold Coffee stock = 0
+    con = sqlite3.connect(db_path)
+    qp_id = con.execute("SELECT id FROM combos WHERE name='Quick Puff & Coffee' AND menu_scope='regular'").fetchone()[0]
+    cc_id = con.execute("SELECT id FROM products WHERE name='Cold Coffee'").fetchone()[0]
+    with con:
+        con.execute("UPDATE products SET stock=0 WHERE id=?", (cc_id,))
+        con.execute("UPDATE combos SET allow_preorder=0, notice_hours=24 WHERE id=?", (qp_id,))
+    con.close()
+
+    # Case A: allow_preorder=0 -> Unavailable & blocked from cart!
+    assert "Unavailable (Out of stock)" in app.test_client().get("/shop").data.decode("utf-8")
+    cust = app.test_client()
+    cust.post(
+        "/customer/register",
+        data={
+            "csrf_token": get_csrf(cust, "/customer/register"),
+            "name": "Meera Combo",
+            "email": "meera.combo@example.com",
+            "phone": "9888833333",
+            "password": "combopassword",
+            "confirm_password": "combopassword",
+        },
+    )
+    blk = post_with_csrf(cust, "/cart/combo/add", {"combo_id": str(qp_id), "qty": "1"}, page="/shop", follow_redirects=True)
+    assert b"out of stock and unavailable" in blk.data.lower()
+
+    # Case B: allow_preorder=1 (48h notice) -> allowed ONLY with valid Event Pre-Order!
+    con = sqlite3.connect(db_path)
+    with con:
+        con.execute("UPDATE combos SET allow_preorder=1, notice_hours=48 WHERE id=?", (qp_id,))
+    con.close()
+    s_pre = cust.get("/shop").data.decode("utf-8")
+    assert "Pre-order only" in s_pre and "Pre-order combo" in s_pre
+    post_with_csrf(cust, "/cart/combo/add", {"combo_id": str(qp_id), "qty": "1"}, page="/shop")
+    assert "Pre-order required" in cust.get("/cart").data.decode("utf-8")
+
+    # Reject checkout without is_preorder=1
+    no_pre = post_with_csrf(
+        cust,
+        "/checkout",
+        {"fulfillment_type": "pickup", "payment_method": "cash_on_pickup", "delivery_phone": "9888833333"},
+        page="/checkout",
+    )
+    assert b"Event Pre-Order" in no_pre.data
+
+    # Reject checkout when scheduled_for is too soon (12h < 48h notice)
+    too_soon = (datetime.now() + timedelta(hours=12)).strftime("%Y-%m-%dT%H:%M")
+    bad_dt = post_with_csrf(
+        cust,
+        "/checkout",
+        {
+            "fulfillment_type": "pickup",
+            "payment_method": "cash_on_pickup",
+            "delivery_phone": "9888833333",
+            "is_preorder": "1",
+            "scheduled_for": too_soon,
+        },
+        page="/checkout",
+    )
+    assert b"at least 48 hours" in bad_dt.data
+
+    # Accept valid pre-order (72h ahead) without pushing stock negative!
+    valid_dt = (datetime.now() + timedelta(hours=72)).strftime("%Y-%m-%dT%H:%M")
+    ok_pre = post_with_csrf(
+        cust,
+        "/checkout",
+        {
+            "fulfillment_type": "pickup",
+            "payment_method": "cash_on_pickup",
+            "delivery_phone": "9888833333",
+            "is_preorder": "1",
+            "scheduled_for": valid_dt,
+        },
+        page="/checkout",
+        follow_redirects=True,
+    )
+    assert b"Event Pre-Order" in ok_pre.data
+    con = sqlite3.connect(db_path)
+    cc_stock = con.execute("SELECT stock FROM products WHERE id=?", (cc_id,)).fetchone()[0]
+    b_pre, b_deducted = con.execute("SELECT is_preorder, stock_deducted FROM bills ORDER BY id DESC LIMIT 1").fetchone()
+    con.close()
+    assert cc_stock == 0
+    assert (b_pre, b_deducted) == (1, 0)

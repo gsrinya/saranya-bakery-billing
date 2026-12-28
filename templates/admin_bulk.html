@@ -97,10 +97,10 @@
         <input type="text" name="name" maxlength="100" placeholder="e.g. Office Tea Break Box" required>
       </label>
       <label class="field">
-        Occasion group
-        <select name="menu_group">
-          {% for gkey, glabel in menu_groups %}
-            <option value="{{ gkey }}" {{ 'selected' if gkey == 'parties' }}>{{ glabel }}</option>
+        Gathering category
+        <select name="bulk_category">
+          {% for ckey, clabel in bulk_categories %}
+            <option value="{{ ckey }}">{{ clabel }}</option>
           {% endfor %}
         </select>
       </label>
@@ -124,7 +124,7 @@
     <div>
       <strong style="display:block; margin-bottom:6px;">Products per pack (pick 1 for a single bulk item, or 2+ for a bulk combo)</strong>
       <div class="form-stack" style="gap:8px;">
-        {% for idx in range(4) %}
+        {% for idx in range(5) %}
         <div class="form-grid" style="grid-template-columns: minmax(0, 1fr) 110px; align-items:end;">
           <label class="field">
             Product {{ idx + 1 }}{% if idx >= 1 %} (optional){% endif %}
@@ -171,6 +171,8 @@
         <tr class="{{ 'row-voided' if not b.is_active }}">
           <td data-label="Option" class="full-row">
             <strong>{{ b.name }}</strong>
+            <div><span class="badge badge-regular" style="font-size:0.7rem;">{{ b.bulk_category_label }}</span>
+            {% if b.dietary_type == 'eggless' %}<span class="diet-chip diet-eggless">Eggless</span>{% elif b.dietary_type == 'egg' %}<span class="diet-chip diet-egg">Contains Egg</span>{% endif %}</div>
             {% if b.saving > 0 %}<span class="badge ok">Save {{ b.saving|inr }}</span>{% endif %}
             {% if b.below_cost_warning %}<div class="loss" style="font-size:0.8rem;">&#9888; {{ b.below_cost_warning }}</div>{% endif %}
           </td>
@@ -184,6 +186,7 @@
           </td>
           <td data-label="Actions">
             <div class="actions">
+              <a href="{{ url_for('edit_bulk_item', combo_id=b.id) }}" class="btn btn-secondary btn-sm btn-touch">Edit</a>
               <form method="post" action="{{ url_for('admin_bulk_toggle_item', combo_id=b.id) }}" style="margin:0;">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                 <button type="submit" class="btn-secondary btn-sm btn-touch">{{ 'Pause' if b.is_active else 'Enable' }}</button>

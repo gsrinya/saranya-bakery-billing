@@ -1,0 +1,87 @@
+{% extends "base.html" %}
+{% block title %}Edit {{ item.name }} — {{ bakery_name }}{% endblock %}
+{% block body %}
+<div class="page-head">
+  <h1>Edit Bulk Menu Option</h1>
+  <a href="{{ url_for('admin_bulk') }}" class="btn btn-secondary btn-sm">&larr; Back to bulk orders</a>
+</div>
+
+{% if item.below_cost_warning %}
+<div class="flash error" role="alert">
+  &#9888; {{ item.below_cost_warning }}
+</div>
+{% endif %}
+
+<div class="card" style="max-width: 780px;">
+  <p class="muted" style="margin-top:0;">Past bulk requests keep their saved items, quantities, and prices even after editing or pausing.</p>
+  <form method="post" class="form-stack">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <div class="form-grid">
+      <label class="field">
+        Name
+        <input type="text" name="name" maxlength="100" value="{{ item.name }}" required>
+      </label>
+      <label class="field">
+        Gathering category
+        <select name="bulk_category">
+          {% for ckey, clabel in bulk_categories %}
+            <option value="{{ ckey }}" {{ 'selected' if item.bulk_category == ckey }}>{{ clabel }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label class="field">
+        Price per pack (₹)
+        <input type="number" name="combo_price" min="0.01" step="0.01" value="{{ item.combo_price }}" required>
+      </label>
+      <label class="field">
+        Minimum qty
+        <input type="number" name="min_qty" min="1" step="1" value="{{ item.min_qty }}" required>
+      </label>
+      <label class="field">
+        Notice period (hours)
+        <input type="number" name="notice_hours" min="0" max="720" step="1" value="{{ item.notice_hours }}" required>
+      </label>
+    </div>
+
+    <label class="field">
+      Description (optional)
+      <input type="text" name="description" maxlength="300" value="{{ item.description }}">
+    </label>
+
+    <div>
+      <strong style="display:block; margin-bottom:6px;">Products per pack (pick 1 for a single bulk item, or 2+ for a bulk combo)</strong>
+      <div class="form-stack" style="gap:8px;">
+        {% set total_slots = [item.components|length + 2, 6]|max %}
+        {% for idx in range(total_slots) %}
+        {% set comp = item.components[idx] if idx < item.components|length else none %}
+        <div class="form-grid" style="grid-template-columns: minmax(0, 1fr) 110px; align-items:end;">
+          <label class="field">
+            Product {{ idx + 1 }}
+            <select name="item_pid" {% if idx == 0 %}required{% endif %}>
+              <option value="">-- None --</option>
+              {% for p in products %}
+                <option value="{{ p.id }}" {{ 'selected' if comp and comp.product_id == p.id }}>{{ p.name }} (Cost {{ p.cost|inr }}, Price {{ p.price|inr }}, Stock {{ p.stock }})</option>
+              {% endfor %}
+            </select>
+          </label>
+          <label class="field">
+            Qty/pack
+            <input type="number" name="item_qty" min="1" step="1" value="{{ comp.qty if comp else 1 }}">
+          </label>
+        </div>
+        {% endfor %}
+      </div>
+    </div>
+
+    <label style="display:inline-flex; align-items:center; gap:8px; font-weight:600; cursor:pointer;">
+      <input type="checkbox" name="is_active" value="1" {% if item.is_active %}checked{% endif %} style="width:18px; height:18px;">
+      Active on Bulk Orders menu
+    </label>
+
+    <div class="actions">
+      <button type="submit">Save changes</button>
+      <a href="{{ url_for('admin_bulk') }}" class="btn btn-secondary">Cancel</a>
+    </div>
+  </form>
+</div>
+{% endblock %}

@@ -104,6 +104,75 @@
   {% endfor %}
 </div>
 
+{% if active_group != 'other_events' %}
+<div style="display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin:-6px 0 14px;" aria-label="Event gathering quick links">
+  <span class="muted" style="font-size:0.8rem; font-weight:600; margin-right:2px;">Events:</span>
+  {% for ckey, clabel in bulk_categories %}
+    <a href="{{ url_for('shop', group='other_events', event=ckey) }}" class="badge badge-regular" style="text-decoration:none; padding:5px 10px;">{{ clabel }}</a>
+  {% endfor %}
+</div>
+{% endif %}
+
+{% if active_group == 'other_events' %}
+<div class="card" style="background:#f8f6ff; border-color:#d4ccf0;">
+  <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+    <h2 style="margin:0; font-size:1.15rem;">All Events &amp; Gatherings</h2>
+    <div class="actions" style="gap:6px;">
+      {% if active_event != 'all' %}
+        <a href="{{ url_for('shop', group='other_events') }}" class="btn btn-secondary btn-sm">Show All Events</a>
+      {% endif %}
+      <a href="{{ url_for('bulk_orders') }}" class="btn btn-sm">Open Full Bulk Orders Menu &rarr;</a>
+    </div>
+  </div>
+  <div style="display:grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr)); gap:10px;">
+    {% for ev in event_summary_cards %}
+      <a href="{{ url_for('shop', group='other_events', event=ev.key) }}" style="text-decoration:none; color:inherit; background:#fff; border:1.5px solid {{ '#4b3f8f' if active_event == ev.key else 'var(--border)' }}; border-radius:10px; padding:12px; display:flex; flex-direction:column; gap:4px;">
+        <strong style="color:var(--brand); font-size:0.96rem;">{{ ev.label }}</strong>
+        <span class="muted" style="font-size:0.8rem;">{{ ev.count }} combo{{ '' if ev.count == 1 else 's' }} available</span>
+      </a>
+    {% endfor %}
+  </div>
+</div>
+
+{% for sec in event_sections %}
+<div class="card" id="event-{{ sec.key }}" style="background:#fffaf2; border-color:#e5cda8;">
+  <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+    <h2 style="margin:0; font-size:1.1rem;">{{ sec.label }} — Combos</h2>
+    <a href="{{ url_for('bulk_orders', category=sec.key) }}" class="btn btn-secondary btn-sm">Order from Bulk Menu &rarr;</a>
+  </div>
+  {% if sec.combos %}
+  <div style="display:grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); gap:14px;">
+    {% for c in sec.combos %}
+    <div style="background:#fff; border:1px solid #e5cda8; border-radius:10px; padding:14px; display:flex; flex-direction:column; gap:8px;">
+      <div style="font-weight:700; font-size:1.02rem;">{{ c.name }}</div>
+      <div class="muted" style="font-size:0.84rem;">{{ c.items_summary }}</div>
+      {% if c.description %}<div class="muted" style="font-size:0.8rem;">{{ c.description }}</div>{% endif %}
+      <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+        {% if c.dietary_type == 'eggless' %}
+          <span class="diet-chip diet-eggless">Eggless</span>
+        {% elif c.dietary_type == 'egg' %}
+          <span class="diet-chip diet-egg">Contains Egg</span>
+        {% endif %}
+        <span class="badge badge-regular">Min qty: {{ c.min_qty }}</span>
+        <span class="badge badge-lunar">Notice: {{ c.notice_hours }}h</span>
+        {% if c.saving > 0 %}<span class="badge ok">Save {{ c.saving | inr }}/pack</span>{% endif %}
+      </div>
+      <div style="display:flex; align-items:baseline; gap:8px; font-variant-numeric:tabular-nums;">
+        <span style="font-size:1.15rem; font-weight:700;">{{ c.combo_price | inr }}</span>
+        <span class="muted" style="font-size:0.8rem;">per pack</span>
+        {% if c.saving > 0 %}<s class="muted" style="font-size:0.86rem;">{{ c.regular_total | inr }}</s>{% endif %}
+      </div>
+      <a href="{{ url_for('bulk_orders', category=sec.key) }}" class="btn btn-sm mobile-full" style="margin-top:auto;">Request on Bulk Menu &rarr;</a>
+    </div>
+    {% endfor %}
+  </div>
+  {% else %}
+  <div class="muted" style="font-size:0.9rem;">No combos added for {{ sec.label }} yet.</div>
+  {% endif %}
+</div>
+{% endfor %}
+{% endif %}
+
 {% if combos %}
 <div class="card" style="background:#fffaf2; border-color:#e5cda8;">
   <h2 style="margin-top:0; font-size:1.1rem;">Value Combos</h2>
@@ -138,14 +207,28 @@
                 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                 <input type="hidden" name="combo_id" value="{{ c.id }}">
                 <input type="hidden" name="next" value="{{ url_for('shop', group=active_group if active_group != 'all' else None) }}">
-                <input type="number" name="qty" min="1" max="{{ c.available_combos }}" value="1" class="mini-qty" aria-label="Quantity of {{ c.name }}">
+                <input type="number" name="qty" min="1" max="{{ 20 if c.allow_preorder else c.available_combos }}" value="1" class="mini-qty" aria-label="Quantity of {{ c.name }}">
                 <button type="submit" class="btn-sm" style="flex:1;">Add combo</button>
               </form>
               {% if cin_cart %}
                 <div class="muted" style="font-size:0.78rem; margin-top:4px;">{{ cin_cart }} combo{{ '' if cin_cart == 1 else 's' }} in your cart</div>
               {% endif %}
+            {% elif c.preorder_only %}
+              <div class="muted" style="font-size:0.78rem; margin-bottom:4px;">
+                <span class="badge badge-lunar" style="font-size:0.7rem;">Pre-order only · {{ c.notice_hours }}h notice</span>
+              </div>
+              <form method="post" action="{{ url_for('cart_combo_add') }}" class="inline-form" style="gap:6px;">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <input type="hidden" name="combo_id" value="{{ c.id }}">
+                <input type="hidden" name="next" value="{{ url_for('shop', group=active_group if active_group != 'all' else None) }}">
+                <input type="number" name="qty" min="1" max="20" value="1" class="mini-qty" aria-label="Quantity of {{ c.name }}">
+                <button type="submit" class="btn-secondary btn-sm" style="flex:1;">Pre-order combo</button>
+              </form>
+              {% if cin_cart %}
+                <div class="muted" style="font-size:0.78rem; margin-top:4px;">{{ cin_cart }} combo{{ '' if cin_cart == 1 else 's' }} in your cart (pre-order)</div>
+              {% endif %}
             {% else %}
-              <button type="button" class="btn-secondary btn-sm mobile-full" disabled>Out of stock</button>
+              <button type="button" class="btn-secondary btn-sm mobile-full" disabled>Unavailable (Out of stock)</button>
             {% endif %}
           </div>
         {% endif %}
@@ -155,7 +238,7 @@
 </div>
 {% endif %}
 
-<div class="card shop-has-cart-pad">
+<div class="card shop-has-cart-pad" {% if active_group == 'other_events' and not products %}style="display:none;"{% endif %}>
   {% if products %}
     <h2 style="margin-top:0; font-size:1.1rem;">Single Items</h2>
     <div style="display:grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 215px), 1fr)); gap: 14px;">
@@ -230,7 +313,7 @@
           </div>
 
           <div style="display:flex; gap:5px; flex-wrap:wrap; align-items:center; margin-top:2px;">
-            <span class="badge badge-regular" style="font-size:0.7rem;">{{ menu_group_labels.get(p.menu_group or 'for_1', 'For 1') }}</span>
+            <span class="badge badge-regular" style="font-size:0.7rem;">{{ menu_group_labels.get(p.menu_group or 'for_1', 'Combo for 1 Person') }}</span>
             {% if p.stock <= 0 %}
               <span class="badge low" style="font-size:0.7rem;">Out of stock</span>
             {% elif p.stock <= 5 %}

@@ -486,14 +486,14 @@ def seed_sample_bulk_menu(db_path: str) -> dict:
     # (name, description, group, pack_price, min_qty, notice_hours, [(product_name, qty)])
     bulk_options = [
         ("Veg Puff Party Tray", "Fresh flaky veg puffs packed in catering trays.", "parties", 18.0, 25, 24, [("Veg Puff", 1)]),
-        ("Masala Bun Snack Pack", "Soft spiced buns ideal for community events.", "other_events", 15.0, 30, 24, [("Masala Bun", 1)]),
+        ("Masala Bun Snack Pack", "Soft spiced buns ideal for community events.", "parties", 15.0, 30, 24, [("Masala Bun", 1)]),
         ("Paneer Roll Box", "Savory paneer rolls packed warm for guests.", "house_parties", 30.0, 20, 24, [("Paneer Roll", 1)]),
-        ("Office Tea Break Combo", "1 Veg Puff + 1 Masala Bun per guest box.", "other_events", 34.0, 20, 24, [("Veg Puff", 1), ("Masala Bun", 1)]),
+        ("Office Tea Break Combo", "1 Veg Puff + 1 Masala Bun per guest box.", "parties", 34.0, 20, 24, [("Veg Puff", 1), ("Masala Bun", 1)]),
         ("Birthday Celebration Combo", "1 Pineapple Cake (500g) + 2 Chocolate Pastries per set.", "parties", 420.0, 5, 48, [("Pineapple Cake (500g)", 1), ("Chocolate Pastry", 2)]),
         ("House Party Savoury Box", "1 Veg Puff + 1 Paneer Roll + 1 Masala Bun per box.", "house_parties", 65.0, 15, 24, [("Veg Puff", 1), ("Paneer Roll", 1), ("Masala Bun", 1)]),
         ("Sweet Bites Return Gift Box", "1 Honey Cake Slice + 1 Coconut Biscuit Pack.", "parties", 80.0, 15, 48, [("Honey Cake Slice", 1), ("Coconut Biscuit Pack", 1)]),
-        ("Morning Meeting Croissant Pack", "2 Butter Croissants + 1 Milk Bread per table set.", "other_events", 125.0, 12, 48, [("Butter Croissant", 2), ("Milk Bread", 1)]),
-        ("Premium Cookie Gift Hamper", "1 Almond Cookies (250g) + 1 Coconut Biscuit Pack.", "other_events", 160.0, 10, 48, [("Almond Cookies (250g)", 1), ("Coconut Biscuit Pack", 1)]),
+        ("Morning Meeting Croissant Pack", "2 Butter Croissants + 1 Milk Bread per table set.", "parties", 125.0, 12, 48, [("Butter Croissant", 2), ("Milk Bread", 1)]),
+        ("Premium Cookie Gift Hamper", "1 Almond Cookies (250g) + 1 Coconut Biscuit Pack.", "parties", 160.0, 10, 48, [("Almond Cookies (250g)", 1), ("Coconut Biscuit Pack", 1)]),
         ("Grand Event All-in-One Pack", "1 Veg Puff + 1 Paneer Roll + 1 Honey Cake + 1 Almond Cookies.", "parties", 185.0, 10, 72, [("Veg Puff", 1), ("Paneer Roll", 1), ("Honey Cake Slice", 1), ("Almond Cookies (250g)", 1)]),
     ]
 
@@ -533,6 +533,172 @@ def seed_sample_bulk_menu(db_path: str) -> dict:
     return {"skipped": False, "bulk_options": added}
 
 
+def seed_menu_update(db_path: str) -> dict:
+    """Idempotently add requested products, 8 regular combos, and 5-gathering bulk combos.
+
+    Placeholder prices & costs are clearly marked in descriptions where helpful so the owner
+    can review and edit them anytime. Never overwrites existing owner-edited products or combos.
+    """
+    con = sqlite3.connect(db_path, isolation_level=None, timeout=5.0)
+    con.row_factory = sqlite3.Row
+    con.execute("PRAGMA foreign_keys = ON")
+    con.execute("PRAGMA busy_timeout = 5000")
+    con.execute("PRAGMA journal_mode = WAL")
+    con.executescript(SCHEMA)
+
+    # Ensure new columns exist on older DBs (safe no-op if already present)
+    prod_cols = {r[1] for r in con.execute("PRAGMA table_info(products)").fetchall()}
+    for col_sql in (
+        ("dietary_type", "ALTER TABLE products ADD COLUMN dietary_type TEXT NOT NULL DEFAULT 'standard'"),
+        ("menu_group", "ALTER TABLE products ADD COLUMN menu_group TEXT NOT NULL DEFAULT 'for_1'"),
+        ("description", "ALTER TABLE products ADD COLUMN description TEXT"),
+    ):
+        if col_sql[0] not in prod_cols:
+            con.execute(col_sql[1])
+
+    combo_cols = {r[1] for r in con.execute("PRAGMA table_info(combos)").fetchall()}
+    if "bulk_category" not in combo_cols:
+        con.execute("ALTER TABLE combos ADD COLUMN bulk_category TEXT")
+    if "allow_preorder" not in combo_cols:
+        con.execute("ALTER TABLE combos ADD COLUMN allow_preorder INTEGER NOT NULL DEFAULT 1")
+
+    today_iso = f"{date.today().isoformat()}T09:00:00"
+
+    # (name, cost, price, stock, dietary_type, menu_group, description)
+    new_products = [
+        ("Cold Coffee", 25.0, 60.0, 25, "eggless", "for_1", "Chilled creamy bakery cold coffee. (Placeholder price)"),
+        ("Cupcake", 18.0, 40.0, 30, "egg", "for_1", "Soft frosted celebration cupcake. (Placeholder price)"),
+        ("Hot Tea", 10.0, 25.0, 40, "eggless", "for_1", "Freshly brewed hot masala tea. (Placeholder price)"),
+        ("Veg Sandwich", 28.0, 60.0, 25, "eggless", "for_2", "Fresh toasted vegetable bakery sandwich. (Placeholder price)"),
+        ("Soft Drink (300ml)", 18.0, 35.0, 40, "eggless", "parties", "Chilled 300ml party soft drink. (Placeholder price)"),
+        ("Mini Pizza", 30.0, 65.0, 25, "eggless", "parties", "Baked cheesy vegetable mini pizza. (Placeholder price)"),
+        ("Classic Cake (1 kg)", 350.0, 680.0, 5, "eggless", "parties", "Fresh cream 1 kg celebration cake. (Placeholder price)"),
+        ("Classic Cake (500g)", 190.0, 360.0, 8, "eggless", "house_parties", "Fresh cream ½ kg house party cake. (Placeholder price)"),
+        ("Chocolate Brownie", 30.0, 65.0, 24, "egg", "house_parties", "Rich fudgy chocolate brownie square. (Placeholder price)"),
+        ("Fruit Juice Box", 15.0, 30.0, 50, "eggless", "parties", "Chilled fruit juice pack for snack boxes. (Placeholder price)"),
+        ("Tiered Celebration Cake (3 kg)", 1200.0, 2400.0, 0, "eggless", "parties", "Custom tiered wedding cake — pre-order only. (Placeholder price)"),
+        ("Assorted Sweets Box (250g)", 90.0, 180.0, 20, "eggless", "parties", "Assorted Indian eggless sweets box. (Placeholder price)"),
+        ("Assorted Eggless Savouries Box (250g)", 75.0, 150.0, 20, "eggless", "parties", "Crisp assorted eggless savouries pack. (Placeholder price)"),
+    ]
+
+    # (name, description, menu_group, combo_price, notice_hours, allow_preorder, [(prod_name, qty)])
+    regular_combos = [
+        ("Quick Puff & Coffee", "Flaky veg puff paired with chilled cold coffee. (Placeholder price)", "for_1", 70.0, 0, 1, [("Veg Puff", 1), ("Cold Coffee", 1)]),
+        ("Cupcake Tea Break", "Soft frosted cupcake with hot tea. (Placeholder price)", "for_1", 55.0, 0, 1, [("Cupcake", 1), ("Hot Tea", 1)]),
+        ("Duo Sandwich & Coffee", "2 veg sandwiches with 2 cold coffees for two. (Placeholder price)", "for_2", 210.0, 0, 1, [("Veg Sandwich", 2), ("Cold Coffee", 2)]),
+        ("Duo Pastry & Tea", "2 chocolate pastries with 2 hot teas for two. (Placeholder price)", "for_2", 140.0, 0, 1, [("Chocolate Pastry", 2), ("Hot Tea", 2)]),
+        ("Classic Party Feast (10 people)", "1 kg cake + 10 veg puffs + 10 soft drinks. (Placeholder price)", "parties", 1099.0, 24, 1, [("Classic Cake (1 kg)", 1), ("Veg Puff", 10), ("Soft Drink (300ml)", 10)]),
+        ("Cupcake & Pizza Party (10 people)", "10 cupcakes + 10 mini pizzas for ten guests. (Placeholder price)", "parties", 949.0, 24, 1, [("Cupcake", 10), ("Mini Pizza", 10)]),
+        ("Cozy House Party Box (6 people)", "½ kg cake + 6 veg puffs + 1 almond cookies pack. (Placeholder price)", "house_parties", 529.0, 12, 1, [("Classic Cake (500g)", 1), ("Veg Puff", 6), ("Almond Cookies (250g)", 1)]),
+        ("Sandwich & Brownie Night (6 people)", "6 veg sandwiches + 6 chocolate brownies. (Placeholder price)", "house_parties", 669.0, 12, 1, [("Veg Sandwich", 6), ("Chocolate Brownie", 6)]),
+    ]
+
+    # (name, description, bulk_category, combo_price, min_qty, notice_hours, [(prod_name, qty)])
+    bulk_gathering_combos = [
+        ("Student Snack Box", "1 Veg Puff + 1 Honey Cake Slice + 1 Fruit Juice Box per box. (Placeholder price)", "college_school", 70.0, 30, 24, [("Veg Puff", 1), ("Honey Cake Slice", 1), ("Fruit Juice Box", 1)]),
+        ("Executive Meeting Break", "1 Veg Sandwich + 1 Almond Cookies (250g) + 1 Hot Tea per pack. (Placeholder price)", "office_meetings", 175.0, 15, 24, [("Veg Sandwich", 1), ("Almond Cookies (250g)", 1), ("Hot Tea", 1)]),
+        ("Cold Coffee Meeting Pack", "1 Veg Sandwich + 1 Coconut Biscuit Pack + 1 Cold Coffee per pack. (Placeholder price)", "office_meetings", 155.0, 15, 24, [("Veg Sandwich", 1), ("Coconut Biscuit Pack", 1), ("Cold Coffee", 1)]),
+        ("Wedding Tiered Cake & Sweets", "1 Tiered Celebration Cake (3 kg) + 10 Assorted Sweets Boxes. (Placeholder price)", "weddings_receptions", 3999.0, 1, 72, [("Tiered Celebration Cake (3 kg)", 1), ("Assorted Sweets Box (250g)", 10)]),
+        ("Prasadam & Savoury Pack", "1 Assorted Sweets Box + 1 Assorted Eggless Savouries Box (100% eggless). (Placeholder price)", "religious_community", 299.0, 25, 48, [("Assorted Sweets Box (250g)", 1), ("Assorted Eggless Savouries Box (250g)", 1)]),
+        ("Celebration Party Pack", "1 Classic Cake (1 kg) + 10 Veg Puffs + 10 Soft Drinks. (Placeholder price)", "birthday_anniversary", 1050.0, 1, 48, [("Classic Cake (1 kg)", 1), ("Veg Puff", 10), ("Soft Drink (300ml)", 10)]),
+    ]
+
+    added_products = 0
+    added_regular = 0
+    added_bulk = 0
+    con.execute("BEGIN IMMEDIATE")
+    try:
+        # Ensure legacy standard rows in core bakery items are clearly labelled without overriding custom labels
+        default_diets = {
+            "Veg Puff": "eggless",
+            "Paneer Roll": "eggless",
+            "Masala Bun": "eggless",
+            "Milk Bread": "eggless",
+            "Honey Cake Slice": "eggless",
+            "Almond Cookies (250g)": "eggless",
+            "Coconut Biscuit Pack": "eggless",
+            "Chocolate Pastry": "egg",
+            "Butter Croissant": "egg",
+            "Pineapple Cake (500g)": "egg",
+        }
+        for pname, pdiet in default_diets.items():
+            con.execute(
+                "UPDATE products SET dietary_type=? WHERE name=? COLLATE NOCASE AND dietary_type='standard'",
+                (pdiet, pname),
+            )
+
+        for name, cost, price, stock, diet, grp, desc in new_products:
+            cur = con.execute(
+                """INSERT OR IGNORE INTO products(name, cost, price, stock, dietary_type, menu_group, description)
+                   VALUES(?, ?, ?, ?, ?, ?, ?)""",
+                (name, cost, price, stock, diet, grp, desc),
+            )
+            if cur.rowcount == 1:
+                added_products += 1
+
+        pmap = {
+            r["name"].lower(): r["id"]
+            for r in con.execute("SELECT id, name FROM products").fetchall()
+        }
+
+        for name, desc, grp, price, notice_h, allow_pre, comps in regular_combos:
+            exists = con.execute(
+                "SELECT 1 FROM combos WHERE name=? COLLATE NOCASE AND menu_scope='regular'",
+                (name,),
+            ).fetchone()
+            if exists or not all(cn.lower() in pmap for cn, _ in comps):
+                continue
+            cur = con.execute(
+                """INSERT INTO combos(
+                       name, description, menu_scope, menu_group,
+                       combo_price, min_qty, notice_hours, allow_preorder, is_active, created_at
+                   ) VALUES(?, ?, 'regular', ?, ?, 1, ?, ?, 1, ?)""",
+                (name, desc, grp, price, notice_h, allow_pre, today_iso),
+            )
+            cid = cur.lastrowid
+            for cn, cqty in comps:
+                con.execute(
+                    "INSERT INTO combo_items(combo_id, product_id, qty) VALUES(?,?,?)",
+                    (cid, pmap[cn.lower()], cqty),
+                )
+            added_regular += 1
+
+        for name, desc, bcat, price, min_q, notice_h, comps in bulk_gathering_combos:
+            exists = con.execute(
+                "SELECT 1 FROM combos WHERE name=? COLLATE NOCASE AND menu_scope='bulk'",
+                (name,),
+            ).fetchone()
+            if exists or not all(cn.lower() in pmap for cn, _ in comps):
+                continue
+            cur = con.execute(
+                """INSERT INTO combos(
+                       name, description, menu_scope, menu_group, bulk_category,
+                       combo_price, min_qty, notice_hours, allow_preorder, is_active, created_at
+                   ) VALUES(?, ?, 'bulk', 'parties', ?, ?, ?, ?, 1, 1, ?)""",
+                (name, desc, bcat, price, min_q, notice_h, today_iso),
+            )
+            cid = cur.lastrowid
+            for cn, cqty in comps:
+                con.execute(
+                    "INSERT INTO combo_items(combo_id, product_id, qty) VALUES(?,?,?)",
+                    (cid, pmap[cn.lower()], cqty),
+                )
+            added_bulk += 1
+
+        con.execute("COMMIT")
+    except Exception:
+        con.execute("ROLLBACK")
+        raise
+    finally:
+        con.close()
+
+    return {
+        "products_added": added_products,
+        "regular_combos_added": added_regular,
+        "bulk_combos_added": added_bulk,
+    }
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Seed sample data into Bakery Billing SQLite DB.")
     parser.add_argument("--db", default=os.environ.get("BAKERY_DB", "bakery.db"), help="SQLite DB path")
@@ -550,6 +716,11 @@ def main() -> None:
         "--with-bulk",
         action="store_true",
         help="Also seed 10 sample Bulk Orders menu options.",
+    )
+    parser.add_argument(
+        "--with-menu-update",
+        action="store_true",
+        help="Idempotently add the updated regular combos and 5-gathering bulk combos.",
     )
     args = parser.parse_args()
     result = seed_database(args.db)
@@ -578,6 +749,12 @@ def main() -> None:
             print(f"Skipped seeding bulk menu in '{args.db}' (already exists).")
         else:
             print(f"Seeded bulk menu in '{args.db}': {bres['bulk_options']} bulk options.")
+    if args.with_menu_update:
+        mres = seed_menu_update(args.db)
+        print(
+            f"Menu update '{args.db}': +{mres['products_added']} products, "
+            f"+{mres['regular_combos_added']} regular combos, +{mres['bulk_combos_added']} bulk combos."
+        )
 
 
 if __name__ == "__main__":

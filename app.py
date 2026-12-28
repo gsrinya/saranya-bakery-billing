@@ -70,13 +70,22 @@ PAYMENT_STATUS_LABELS = {
     "refunded": "Refunded",
 }
 MENU_GROUPS = (
-    ("for_1", "For 1"),
-    ("for_2", "For 2"),
+    ("for_1", "Combo for 1 Person"),
+    ("for_2", "Combo for 2 People"),
     ("parties", "Parties"),
     ("house_parties", "House Parties"),
     ("other_events", "Other Events"),
 )
 MENU_GROUP_LABELS = dict(MENU_GROUPS)
+
+BULK_CATEGORIES = (
+    ("college_school", "College & School Functions"),
+    ("office_meetings", "Office Meetings"),
+    ("weddings_receptions", "Weddings & Receptions"),
+    ("religious_community", "Religious & Community Gatherings"),
+    ("birthday_anniversary", "Birthday & Anniversary Functions"),
+)
+BULK_CATEGORY_LABELS = dict(BULK_CATEGORIES)
 
 PENNY = Decimal("0.01")
 ZERO = Decimal("0.00")
@@ -184,6 +193,8 @@ CREATE TABLE IF NOT EXISTS combos (
     combo_price REAL NOT NULL CHECK (combo_price >= 0),
     min_qty INTEGER NOT NULL DEFAULT 1 CHECK (min_qty >= 1),
     notice_hours INTEGER NOT NULL DEFAULT 0 CHECK (notice_hours >= 0),
+    bulk_category TEXT,
+    allow_preorder INTEGER NOT NULL DEFAULT 1 CHECK (allow_preorder IN (0, 1)),
     is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
     created_at TEXT NOT NULL
 );
@@ -1338,6 +1349,32 @@ def create_app() -> Flask:
         if "available_to" not in prod_cols:
             con.execute("ALTER TABLE products ADD COLUMN available_to TEXT")
 
+        combo_cols = {r[1] for r in con.execute("PRAGMA table_info(combos)").fetchall()}
+        if "bulk_category" not in combo_cols:
+            con.execute("ALTER TABLE combos ADD COLUMN bulk_category TEXT")
+        if "allow_preorder" not in combo_cols:
+            con.execute(
+                "ALTER TABLE combos ADD COLUMN allow_preorder INTEGER NOT NULL DEFAULT 1 "
+                "CHECK (allow_preorder IN (0, 1))"
+            )
+        # Assign sensible gathering categories to any existing bulk packs missing bulk_category
+        bulk_unassigned = con.execute(
+            "SELECT id, name FROM combos WHERE menu_scope='bulk' AND (bulk_category IS NULL OR bulk_category='')"
+        ).fetchall()
+        for br in bulk_unassigned:
+            lname = (br["name"] or "").lower()
+            if any(k in lname for k in ("office", "meeting", "croissant", "tea break")):
+                bcat = "office_meetings"
+            elif any(k in lname for k in ("wedding", "reception", "tiered")):
+                bcat = "weddings_receptions"
+            elif any(k in lname for k in ("masala", "community", "religious", "prasadam", "hamper")):
+                bcat = "religious_community"
+            elif any(k in lname for k in ("birthday", "anniversary", "celebration", "party", "return gift")):
+                bcat = "birthday_anniversary"
+            else:
+                bcat = "college_school"
+            con.execute("UPDATE combos SET bulk_category=? WHERE id=?", (bcat, br["id"]))
+
         con.execute(
             "INSERT OR IGNORE INTO settings(id, updated_at) VALUES(1, ?)",
             (datetime.now().isoformat(timespec="seconds"),),
@@ -1624,6 +1661,7 @@ def create_app() -> Flask:
         menu_scope: str = "regular",
         only_active: bool = False,
         menu_group: str | None = None,
+        bulk_category: str | None = None,
         include_cost: bool = False,
     ) -> list[dict]:
         """Load combos with live component pricing, availability, dietary label, and savings."""
@@ -1634,6 +1672,9 @@ def create_app() -> Flask:
         if menu_group and menu_group in MENU_GROUP_LABELS:
             where.append("c.menu_group = ?")
             params.append(menu_group)
+        if bulk_category and bulk_category in BULK_CATEGORY_LABELS:
+            where.append("c.bulk_category = ?")
+            params.append(bulk_category)
         combo_rows = con.execute(
             f"SELECT * FROM combos c WHERE {' AND '.join(where)} ORDER BY c.id DESC",
             tuple(params),
@@ -1671,6 +1712,13 @@ def create_app() -> Flask:
             else:
                 diet_summary = "standard"
 
+            row_keys = set(row.keys())
+            bcat = row["bulk_category"] if "bulk_category" in row_keys else None
+            allow_pre = int(row["allow_preorder"]) if "allow_preorder" in row_keys and row["allow_preorder"] is not None else 1
+            notice_h = int(row["notice_hours"])
+            preorder_only = available <= 0 and bool(allow_pre)
+            unavailable = available <= 0 and not bool(allow_pre)
+
             entry = {
                 "id": int(row["id"]),
                 "name": row["name"],
@@ -1678,9 +1726,14 @@ def create_app() -> Flask:
                 "menu_scope": row["menu_scope"],
                 "menu_group": row["menu_group"],
                 "menu_group_label": MENU_GROUP_LABELS.get(row["menu_group"], row["menu_group"]),
+                "bulk_category": bcat,
+                "bulk_category_label": BULK_CATEGORY_LABELS.get(bcat, "General Gatherings") if bcat else "General Gatherings",
                 "combo_price": cprice,
                 "min_qty": int(row["min_qty"]),
-                "notice_hours": int(row["notice_hours"]),
+                "notice_hours": notice_h,
+                "allow_preorder": allow_pre,
+                "preorder_only": preorder_only,
+                "unavailable": unavailable,
                 "is_active": int(row["is_active"]),
                 "regular_total": reg_total,
                 "saving": saving,
@@ -1800,6 +1853,9 @@ def create_app() -> Flask:
 
         combo_entries: list[dict] = []
         combo_lines: list[dict] = []
+        requires_preorder = False
+        required_notice_hours = int(settings.get("preorder_notice_hours", 24))
+        preorder_combo_pids: set[int] = set()
         if combo_cart:
             all_combos = {
                 c["id"]: c
@@ -1810,12 +1866,21 @@ def create_app() -> Flask:
                 if not combo or not combo["is_active"] or len(combo["components"]) < 2:
                     stock_issues.append("A combo in your cart is no longer available. Please remove it.")
                     continue
+                is_short = combo["available_combos"] < cqty
+                combo_pre_only = is_short and bool(combo.get("allow_preorder", 1))
+                combo_blocked = is_short and not bool(combo.get("allow_preorder", 1))
+                if combo_pre_only:
+                    requires_preorder = True
+                    required_notice_hours = max(required_notice_hours, int(combo.get("notice_hours", 24) or 24))
+                    for comp in combo["components"]:
+                        preorder_combo_pids.add(int(comp["product_id"]))
                 comp_rows_for_bill = []
                 for comp in combo["components"]:
                     pid = int(comp["product_id"])
                     need = int(comp["qty"]) * cqty
-                    demand_by_pid[pid] = demand_by_pid.get(pid, 0) + need
-                    stock_by_pid[pid] = (comp["name"], int(comp["stock"]))
+                    if not combo_pre_only:
+                        demand_by_pid[pid] = demand_by_pid.get(pid, 0) + need
+                        stock_by_pid[pid] = (comp["name"], int(comp["stock"]))
                     comp_rows_for_bill.append(
                         {
                             "product_id": pid,
@@ -1841,9 +1906,16 @@ def create_app() -> Flask:
                         "line_total": to_money(combo["combo_price"] * cqty),
                         "line_saving": to_money(combo["saving"] * cqty),
                         "available_combos": combo["available_combos"],
-                        "over_stock": combo["available_combos"] < cqty,
+                        "allow_preorder": bool(combo.get("allow_preorder", 1)),
+                        "notice_hours": int(combo.get("notice_hours", 0) or 0),
+                        "preorder_only": combo_pre_only,
+                        "over_stock": combo_blocked,
                     }
                 )
+                if combo_blocked:
+                    stock_issues.append(
+                        f"'{combo['name']}' is currently out of stock and not available for pre-order."
+                    )
 
         # Verify COMBINED stock demand across standalone items + combo components
         for pid, total_needed in demand_by_pid.items():
@@ -1947,6 +2019,8 @@ def create_app() -> Flask:
             "total": delivery_total,
             "applied_offers": applied_offers,
             "solemn": solemn,
+            "requires_preorder": requires_preorder,
+            "required_notice_hours": required_notice_hours if requires_preorder else int(settings.get("preorder_notice_hours", 24)),
             "has_stock_issue": bool(stock_issues),
             "stock_issues": stock_issues,
         }
@@ -2134,6 +2208,8 @@ def create_app() -> Flask:
             "payment_status_labels": PAYMENT_STATUS_LABELS,
             "menu_groups": MENU_GROUPS,
             "menu_group_labels": MENU_GROUP_LABELS,
+            "bulk_categories": BULK_CATEGORIES,
+            "bulk_category_labels": BULK_CATEGORY_LABELS,
             "month_names": MONTH_NAMES,
             "today_iso": today_iso,
             "csp_nonce": getattr(g, "csp_nonce", ""),
@@ -3055,6 +3131,31 @@ def create_app() -> Flask:
             if p_name and p_name not in offer_hints:
                 offer_hints[p_name] = o
 
+        active_event = request.args.get("event", "all").strip().lower()
+        if active_event != "all" and active_event not in BULK_CATEGORY_LABELS:
+            active_event = "all"
+
+        event_sections = []
+        event_summary_cards = []
+        if active_group == "other_events":
+            all_bulk_events = fetch_combos_enriched(
+                con, menu_scope="bulk", only_active=True, include_cost=False
+            )
+            by_cat: dict[str, list[dict]] = {ckey: [] for ckey, _ in BULK_CATEGORIES}
+            for item in all_bulk_events:
+                ck = item.get("bulk_category")
+                if ck in by_cat:
+                    by_cat[ck].append(item)
+            for ckey, clabel in BULK_CATEGORIES:
+                items_for_cat = by_cat[ckey]
+                event_summary_cards.append(
+                    {"key": ckey, "label": clabel, "count": len(items_for_cat)}
+                )
+                if active_event == "all" or active_event == ckey:
+                    event_sections.append(
+                        {"key": ckey, "label": clabel, "combos": items_for_cat}
+                    )
+
         shop_cart_preview = (
             build_cart_preview(con, is_star, customer_summary=customer_summary)
             if (cart_now or get_combo_cart_dict())
@@ -3065,6 +3166,9 @@ def create_app() -> Flask:
             products=products_public,
             combos=combos_public,
             active_group=active_group,
+            active_event=active_event,
+            event_summary_cards=event_summary_cards,
+            event_sections=event_sections,
             customer=customer_summary,
             is_star=is_star,
             active_offers=active_offers,
@@ -3426,14 +3530,35 @@ def create_app() -> Flask:
             return redirect(next_url)
         combo = matches[0]
         if combo["available_combos"] <= 0:
-            flash(f"Sorry, '{combo['name']}' is out of stock right now.", "error")
+            if not combo.get("allow_preorder", 1):
+                flash(f"Sorry, '{combo['name']}' is out of stock and unavailable right now.", "error")
+                return redirect(next_url)
+            need_h = max(int(get_settings(con).get("preorder_notice_hours", 24)), int(combo.get("notice_hours", 24) or 24))
+            ccart = get_combo_cart_dict()
+            new_qty = min(20, ccart.get(str(combo_id), 0) + qty)
+            ccart[str(combo_id)] = new_qty
+            set_combo_cart_dict(ccart)
+            flash(
+                f"'{combo['name']}' is out of stock right now — added for Event Pre-Order only "
+                f"(requires at least {need_h} hours' advance notice at checkout).",
+                "info",
+            )
             return redirect(next_url)
 
         ccart = get_combo_cart_dict()
         new_qty = ccart.get(str(combo_id), 0) + qty
         if new_qty > combo["available_combos"]:
-            flash(f"Only {combo['available_combos']} of '{combo['name']}' can be made from current stock.", "error")
-            new_qty = combo["available_combos"]
+            if combo.get("allow_preorder", 1):
+                need_h = max(int(get_settings(con).get("preorder_notice_hours", 24)), int(combo.get("notice_hours", 24) or 24))
+                new_qty = min(20, new_qty)
+                flash(
+                    f"Added {qty} × '{combo['name']}'. Current stock covers {combo['available_combos']}; "
+                    f"choose Event Pre-Order ({need_h}h+ notice) at checkout so we can prepare the rest fresh.",
+                    "info",
+                )
+            else:
+                flash(f"Only {combo['available_combos']} of '{combo['name']}' can be made from current stock.", "error")
+                new_qty = combo["available_combos"]
         else:
             flash(f"Added {qty} × {combo['name']} to your cart.", "success")
         ccart[str(combo_id)] = new_qty
@@ -3469,8 +3594,12 @@ def create_app() -> Flask:
             return redirect(url_for("cart_view"))
         combo = matches[0]
         if qty > combo["available_combos"]:
-            flash(f"Only {combo['available_combos']} of '{combo['name']}' available from current stock.", "error")
-            qty = max(0, combo["available_combos"])
+            if combo.get("allow_preorder", 1):
+                qty = min(20, qty)
+                flash(f"Updated '{combo['name']}' to {qty} (Event Pre-Order required at checkout).", "info")
+            else:
+                flash(f"Only {combo['available_combos']} of '{combo['name']}' available from current stock.", "error")
+                qty = max(0, combo["available_combos"])
         if qty == 0:
             ccart.pop(str(combo_id), None)
         else:
@@ -3504,17 +3633,20 @@ def create_app() -> Flask:
             flash("Your cart is empty. Add items from the shop first.", "info")
             return redirect(url_for("shop"))
 
-        notice_hours = int(settings.get("preorder_notice_hours", 24))
-        min_preorder_dt = (datetime.now() + timedelta(hours=notice_hours)).replace(second=0, microsecond=0)
         summary = build_cart_preview(con, is_star, customer_summary=cust)
+        notice_hours = max(
+            int(settings.get("preorder_notice_hours", 24)),
+            int(summary.get("required_notice_hours", 0) or 0) if summary.get("requires_preorder") else 0,
+        )
+        min_preorder_dt = (datetime.now() + timedelta(hours=notice_hours)).replace(second=0, microsecond=0)
         form = {
             "fulfillment_type": "pickup",
             "payment_method": "cash_on_pickup",
             "delivery_phone": cust.get("phone") or "",
             "delivery_address": "",
             "order_notes": "",
-            "is_preorder": "0",
-            "scheduled_for": "",
+            "is_preorder": "1" if summary.get("requires_preorder") else "0",
+            "scheduled_for": min_preorder_dt.strftime("%Y-%m-%dT%H:%M") if summary.get("requires_preorder") else "",
         }
         if request.method == "POST":
             idem_key = (request.form.get("idempotency_key") or "").strip()[:80]
@@ -3562,6 +3694,12 @@ def create_app() -> Flask:
                 flash("Please enter a valid contact phone number for delivery.", "error")
             elif phone_raw and not phone_ok:
                 flash("Please enter a valid phone number (7–15 digits).", "error")
+            elif summary.get("requires_preorder") and not is_preorder:
+                flash(
+                    f"One or more combos in your cart are out of stock for immediate pickup. "
+                    f"Please tick 'Schedule as an Event Pre-Order' with at least {notice_hours} hours' notice.",
+                    "error",
+                )
             elif is_preorder and scheduled_dt is None:
                 flash("Please choose a valid event pre-order date and time.", "error")
             elif is_preorder and scheduled_dt < min_allowed_dt:
@@ -3668,22 +3806,33 @@ def create_app() -> Flask:
                         )
 
                         # Atomic COMBINED stock deduction (single items + combo components!)
+                        # For made-to-order pre-order combos where stock is currently short, skip deduction
+                        # and record stock_deducted=0 so stock never goes negative & cancel won't invent stock.
                         demand_by_pid: dict[int, tuple[str, int]] = {}
                         for line in calc["items"]:
                             lpid = int(line["product_id"])
                             pname, prev_q = demand_by_pid.get(lpid, (line["product_name"], 0))
                             demand_by_pid[lpid] = (pname, prev_q + int(line["qty"]))
-                        for lpid, (pname, total_qty) in demand_by_pid.items():
-                            upd = con.execute(
-                                "UPDATE products SET stock = stock - ? WHERE id = ? AND stock >= ?",
-                                (total_qty, lpid, total_qty),
-                            )
-                            if upd.rowcount != 1:
-                                cur_stock = con.execute(
-                                    "SELECT stock FROM products WHERE id=?", (lpid,)
-                                ).fetchone()
-                                avail = int(cur_stock["stock"]) if cur_stock else 0
-                                raise OutOfStockError(pname, avail)
+                        made_to_order_preorder = False
+                        if summary.get("requires_preorder") and is_preorder:
+                            for lpid, (pname, total_qty) in demand_by_pid.items():
+                                st_row = con.execute("SELECT stock FROM products WHERE id=?", (lpid,)).fetchone()
+                                if (int(st_row["stock"]) if st_row else 0) < total_qty:
+                                    made_to_order_preorder = True
+                                    break
+                        if not made_to_order_preorder:
+                            for lpid, (pname, total_qty) in demand_by_pid.items():
+                                upd = con.execute(
+                                    "UPDATE products SET stock = stock - ? WHERE id = ? AND stock >= ?",
+                                    (total_qty, lpid, total_qty),
+                                )
+                                if upd.rowcount != 1:
+                                    cur_stock = con.execute(
+                                        "SELECT stock FROM products WHERE id=?", (lpid,)
+                                    ).fetchone()
+                                    avail = int(cur_stock["stock"]) if cur_stock else 0
+                                    raise OutOfStockError(pname, avail)
+                        bill_stock_deducted = 0 if made_to_order_preorder else 1
 
                         pay_status = "cash_on_pickup" if payment_method == "cash_on_pickup" else "unpaid"
                         applied_json = (
@@ -3707,8 +3856,8 @@ def create_app() -> Flask:
                                    delivery_address, delivery_phone, order_notes,
                                    offer_saving, applied_offers_json,
                                    is_preorder, scheduled_for,
-                                   platform_fee, delivery_fee, created_at
-                               ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                                   platform_fee, delivery_fee, stock_deducted, created_at
+                               ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                             (
                                 today_iso,
                                 cid,
@@ -3737,6 +3886,7 @@ def create_app() -> Flask:
                                 scheduled_norm if is_preorder else None,
                                 float(charges["platform_fee"]),
                                 float(charges["delivery_fee"]),
+                                bill_stock_deducted,
                                 now_iso,
                             ),
                         )
@@ -6257,6 +6407,9 @@ def create_app() -> Flask:
             description = request.form.get("description", "").strip()[:300]
             menu_group = request.form.get("menu_group", "for_2").strip().lower()
             combo_price = parse_non_negative_decimal(request.form.get("combo_price"))
+            allow_preorder = 1 if request.form.get("allow_preorder", "1") == "1" else 0
+            c_notice_raw = request.form.get("notice_hours", "").strip()
+            c_notice = parse_non_negative_int(c_notice_raw) if c_notice_raw else 0
             items, item_err = parse_combo_components(con, request.form)
 
             if not name:
@@ -6265,6 +6418,8 @@ def create_app() -> Flask:
                 flash("Choose a valid occasion group.", "error")
             elif combo_price is None or combo_price <= ZERO:
                 flash("Combo price must be greater than ₹0.", "error")
+            elif c_notice is None or c_notice > 720:
+                flash("Notice period must be between 0 and 720 hours.", "error")
             elif item_err:
                 flash(item_err, "error")
             else:
@@ -6273,9 +6428,10 @@ def create_app() -> Flask:
                     cur = con.execute(
                         """INSERT INTO combos(
                                name, description, menu_scope, menu_group,
-                               combo_price, min_qty, notice_hours, is_active, created_at
-                           ) VALUES(?, ?, 'regular', ?, ?, 1, 0, 1, ?)""",
-                        (name, description or None, menu_group, float(to_money(combo_price)), now_iso),
+                               combo_price, min_qty, notice_hours, allow_preorder,
+                               is_active, created_at
+                           ) VALUES(?, ?, 'regular', ?, ?, 1, ?, ?, 1, ?)""",
+                        (name, description or None, menu_group, float(to_money(combo_price)), c_notice, allow_preorder, now_iso),
                     )
                     cid = cur.lastrowid
                     for pid, qty in items:
@@ -6316,6 +6472,9 @@ def create_app() -> Flask:
             menu_group = request.form.get("menu_group", "for_2").strip().lower()
             combo_price = parse_non_negative_decimal(request.form.get("combo_price"))
             is_active = 1 if request.form.get("is_active") == "1" else 0
+            allow_preorder = 1 if request.form.get("allow_preorder") == "1" else 0
+            c_notice_raw = request.form.get("notice_hours", "").strip()
+            c_notice = parse_non_negative_int(c_notice_raw) if c_notice_raw else 0
             items, item_err = parse_combo_components(con, request.form)
 
             if not name:
@@ -6324,15 +6483,18 @@ def create_app() -> Flask:
                 flash("Choose a valid occasion group.", "error")
             elif combo_price is None or combo_price <= ZERO:
                 flash("Combo price must be greater than ₹0.", "error")
+            elif c_notice is None or c_notice > 720:
+                flash("Notice period must be between 0 and 720 hours.", "error")
             elif item_err:
                 flash(item_err, "error")
             else:
                 with transaction(con):
                     con.execute(
                         """UPDATE combos
-                           SET name=?, description=?, menu_group=?, combo_price=?, is_active=?
+                           SET name=?, description=?, menu_group=?, combo_price=?,
+                               notice_hours=?, allow_preorder=?, is_active=?
                            WHERE id=? AND menu_scope='regular'""",
-                        (name, description or None, menu_group, float(to_money(combo_price)), is_active, combo_id),
+                        (name, description or None, menu_group, float(to_money(combo_price)), c_notice, allow_preorder, is_active, combo_id),
                     )
                     con.execute("DELETE FROM combo_items WHERE combo_id=?", (combo_id,))
                     for pid, qty in items:
@@ -6674,8 +6836,15 @@ def create_app() -> Flask:
         """Completely separate Bulk Orders menu — publicly visible to browse; login required to submit."""
         con = get_db()
         settings = get_settings(con)
+        active_cat = request.args.get("category", "all").strip().lower()
+        if active_cat not in BULK_CATEGORY_LABELS:
+            active_cat = "all"
         items = fetch_combos_enriched(
-            con, menu_scope="bulk", only_active=True, include_cost=False
+            con,
+            menu_scope="bulk",
+            only_active=True,
+            bulk_category=active_cat if active_cat != "all" else None,
+            include_cost=False,
         )
         today = date.today()
         for it in items:
@@ -6690,6 +6859,7 @@ def create_app() -> Flask:
         return render_template(
             "bulk_orders.html",
             bulk_items=items,
+            active_category=active_cat,
             customer=customer_summary,
             today_iso=today.isoformat(),
         )
@@ -6904,15 +7074,19 @@ def create_app() -> Flask:
         name = request.form.get("name", "").strip()[:100]
         description = request.form.get("description", "").strip()[:300]
         menu_group = request.form.get("menu_group", "parties").strip().lower()
+        bulk_category = request.form.get("bulk_category", "college_school").strip().lower()
         combo_price = parse_non_negative_decimal(request.form.get("combo_price"))
         min_qty = parse_non_negative_int(request.form.get("min_qty"))
         notice_hours = parse_non_negative_int(request.form.get("notice_hours"))
         items, item_err = parse_bulk_components(con, request.form)
 
+        if menu_group not in MENU_GROUP_LABELS:
+            menu_group = "parties"
+        if bulk_category not in BULK_CATEGORY_LABELS:
+            bulk_category = "college_school"
+
         if not name:
             flash("Enter a bulk item or combo name.", "error")
-        elif menu_group not in MENU_GROUP_LABELS:
-            flash("Choose a valid occasion group.", "error")
         elif combo_price is None or combo_price <= ZERO:
             flash("Bulk unit price must be greater than ₹0.", "error")
         elif min_qty is None or min_qty < 1:
@@ -6926,10 +7100,10 @@ def create_app() -> Flask:
             with transaction(con):
                 cur = con.execute(
                     """INSERT INTO combos(
-                           name, description, menu_scope, menu_group,
-                           combo_price, min_qty, notice_hours, is_active, created_at
-                       ) VALUES(?, ?, 'bulk', ?, ?, ?, ?, 1, ?)""",
-                    (name, description or None, menu_group, float(to_money(combo_price)), min_qty, notice_hours, now_iso),
+                           name, description, menu_scope, menu_group, bulk_category,
+                           combo_price, min_qty, notice_hours, allow_preorder, is_active, created_at
+                       ) VALUES(?, ?, 'bulk', ?, ?, ?, ?, ?, 1, 1, ?)""",
+                    (name, description or None, menu_group, bulk_category, float(to_money(combo_price)), min_qty, notice_hours, now_iso),
                 )
                 cid = cur.lastrowid
                 for pid, qty in items:
@@ -6946,6 +7120,70 @@ def create_app() -> Flask:
             if enriched and enriched[0].get("below_cost_warning"):
                 flash(f"Below-cost warning: {enriched[0]['below_cost_warning']}", "error")
         return redirect(url_for("admin_bulk"))
+
+    @application.route("/admin/bulk/items/<int:combo_id>/edit", methods=["GET", "POST"])
+    @owner_required
+    def edit_bulk_item(combo_id: int):
+        con = get_db()
+        existing_list = [
+            c
+            for c in fetch_combos_enriched(con, menu_scope="bulk", only_active=False, include_cost=True)
+            if c["id"] == combo_id
+        ]
+        if not existing_list:
+            abort(404, description="Bulk menu option not found.")
+        item = existing_list[0]
+
+        if request.method == "POST":
+            name = request.form.get("name", "").strip()[:100]
+            description = request.form.get("description", "").strip()[:300]
+            bulk_category = request.form.get("bulk_category", "college_school").strip().lower()
+            combo_price = parse_non_negative_decimal(request.form.get("combo_price"))
+            min_qty = parse_non_negative_int(request.form.get("min_qty"))
+            notice_hours = parse_non_negative_int(request.form.get("notice_hours"))
+            is_active = 1 if request.form.get("is_active") == "1" else 0
+            items, item_err = parse_bulk_components(con, request.form)
+
+            if bulk_category not in BULK_CATEGORY_LABELS:
+                bulk_category = "college_school"
+
+            if not name:
+                flash("Enter a bulk option name.", "error")
+            elif combo_price is None or combo_price <= ZERO:
+                flash("Bulk pack price must be greater than ₹0.", "error")
+            elif min_qty is None or min_qty < 1:
+                flash("Minimum order quantity must be 1 or more.", "error")
+            elif notice_hours is None or notice_hours > 720:
+                flash("Notice period must be between 0 and 720 hours.", "error")
+            elif item_err:
+                flash(item_err, "error")
+            else:
+                with transaction(con):
+                    con.execute(
+                        """UPDATE combos
+                           SET name=?, description=?, bulk_category=?, combo_price=?,
+                               min_qty=?, notice_hours=?, is_active=?
+                           WHERE id=? AND menu_scope='bulk'""",
+                        (name, description or None, bulk_category, float(to_money(combo_price)), min_qty, notice_hours, is_active, combo_id),
+                    )
+                    con.execute("DELETE FROM combo_items WHERE combo_id=?", (combo_id,))
+                    for pid, qty in items:
+                        con.execute(
+                            "INSERT INTO combo_items(combo_id, product_id, qty) VALUES(?,?,?)",
+                            (combo_id, pid, qty),
+                        )
+                updated = [
+                    c
+                    for c in fetch_combos_enriched(con, menu_scope="bulk", only_active=False, include_cost=True)
+                    if c["id"] == combo_id
+                ]
+                flash(f"Updated bulk option '{name}'. Existing orders remain unchanged.", "success")
+                if updated and updated[0].get("below_cost_warning"):
+                    flash(f"Below-cost warning: {updated[0]['below_cost_warning']}", "error")
+                return redirect(url_for("admin_bulk"))
+
+        prods = con.execute("SELECT id, name, cost, price, stock FROM products ORDER BY name COLLATE NOCASE").fetchall()
+        return render_template("bulk_item_edit.html", item=item, products=prods)
 
     @application.post("/admin/bulk/items/<int:combo_id>/toggle")
     @owner_required

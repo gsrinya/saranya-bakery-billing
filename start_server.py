@@ -27,6 +27,7 @@ def bootstrap_db() -> None:
     if os.environ.get("BAKERY_SEED_SAMPLE") == "1":
         from seed import (
             seed_database,
+            seed_menu_update,
             seed_sample_bulk_menu,
             seed_sample_customers,
             seed_sample_festival_specials,
@@ -36,6 +37,7 @@ def bootstrap_db() -> None:
         seed_sample_customers(db_path)
         seed_sample_festival_specials(db_path)
         seed_sample_bulk_menu(db_path)
+        seed_menu_update(db_path)
 
 
 def main() -> None:
