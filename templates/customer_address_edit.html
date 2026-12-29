@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block title %}Edit Address — {{ bakery_name }}{% endblock %}
+{% block body %}
+<div class="page-head">
+  <h1>Edit Address</h1>
+  <a href="{{ url_for('customer_addresses') }}" class="btn btn-secondary btn-sm">&larr; Back to Addresses</a>
+</div>
+
+<div class="card" style="max-width:600px;">
+  <form method="post" class="form-stack">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label class="field">
+      Save As
+      <select name="label" required>
+        {% for lbl in address_labels %}
+          <option value="{{ lbl }}" {{ 'selected' if addr.label == lbl }}>{{ lbl }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label class="field">
+      Full Address
+      <textarea name="address_text" rows="3" maxlength="400" minlength="8" required>{{ addr.address_text }}</textarea>
+    </label>
+    <div class="form-grid">
+      <label class="field">
+        Landmark (optional)
+        <input type="text" name="landmark" maxlength="120" value="{{ addr.landmark or '' }}">
+      </label>
+      <label class="field">
+        Contact Phone
+        <input type="tel" name="phone" value="{{ addr.phone or '' }}" placeholder="10-digit mobile number">
+      </label>
+    </div>
+    <label style="display:inline-flex; align-items:center; gap:8px; font-weight:600; cursor:pointer;">
+      <input type="checkbox" name="is_default" value="1" {% if addr.is_default %}checked{% endif %} style="width:18px; height:18px;">
+      Set as my default delivery address
+    </label>
+    <div class="actions">
+      <button type="submit" class="mobile-full">Save Changes</button>
+      <a href="{{ url_for('customer_addresses') }}" class="btn btn-secondary mobile-full">Cancel</a>
+    </div>
+  </form>
+</div>
+{% endblock %}

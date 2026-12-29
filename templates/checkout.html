@@ -83,13 +83,30 @@
 
       <label class="field">
         Contact Phone <span class="muted" style="font-weight:400;">(required for delivery)</span>
-        <input type="tel" name="delivery_phone" value="{{ form.delivery_phone }}" placeholder="10-digit mobile number">
+        <input type="tel" name="delivery_phone" id="delivery_phone" value="{{ form.delivery_phone }}" placeholder="10-digit mobile number">
       </label>
 
-      <label class="field" id="address-wrap">
-        Delivery Address <span class="muted" style="font-weight:400;">(required for delivery)</span>
-        <input type="text" name="delivery_address" value="{{ form.delivery_address }}" maxlength="400" placeholder="House / flat, street, landmark, city">
-      </label>
+      <div id="address-wrap" style="display:flex; flex-direction:column; gap:8px;">
+        {% if saved_addresses %}
+          <div>
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:6px;">
+              <strong style="font-size:0.88rem;">Choose a Saved Address</strong>
+              <a href="{{ url_for('customer_addresses') }}" style="font-size:0.8rem;">Manage</a>
+            </div>
+            <div style="display:flex; flex-wrap:wrap; gap:6px;">
+              {% for a in saved_addresses %}
+                <button type="button" class="addr-action-btn" data-pick-addr="{{ a.address_text }}{% if a.landmark %} ({{ a.landmark }}){% endif %}" data-pick-phone="{{ a.phone or '' }}">
+                  {{ a.label }}{% if a.is_default %} ★{% endif %}
+                </button>
+              {% endfor %}
+            </div>
+          </div>
+        {% endif %}
+        <label class="field" style="margin:0;">
+          Delivery Address <span class="muted" style="font-weight:400;">(required for delivery)</span>
+          <input type="text" name="delivery_address" id="delivery_address" value="{{ form.delivery_address }}" maxlength="400" placeholder="House / flat, street, landmark, city">
+        </label>
+      </div>
 
       <label class="field">
         Order Notes (optional)
@@ -157,6 +174,14 @@
   };
   ful.addEventListener("change", sync);
   sync();
+  const addrInput = document.getElementById("delivery_address");
+  const phoneInput = document.getElementById("delivery_phone");
+  document.addEventListener("click", (e) => {
+    const pBtn = e.target.closest("[data-pick-addr]");
+    if (!pBtn) return;
+    if (addrInput) addrInput.value = pBtn.dataset.pickAddr || "";
+    if (phoneInput && pBtn.dataset.pickPhone) phoneInput.value = pBtn.dataset.pickPhone;
+  });
   const preChk = document.getElementById("is_preorder");
   const preWrap = document.getElementById("preorder-wrap");
   const preInput = document.getElementById("scheduled_for");

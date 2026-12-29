@@ -2,30 +2,160 @@
 {% from "_brand_logo.html" import saranya_wordmark %}
 {% block title %}{{ bakery_name }} — Home{% endblock %}
 {% block body %}
-<section class="card" style="background: linear-gradient(155deg, #43281c 0%, #3b2318 60%, #2c1911 100%); color:#fbf3e8; border:0; padding:34px 28px; text-align:center;">
-  <div style="margin-bottom:8px;">
+
+{% if not is_owner %}
+  <!-- 1. Delivery Address Bar -->
+  <a href="{{ url_for('customer_addresses') if is_customer else url_for('customer_login', next=url_for('customer_addresses')) }}" class="home-addr-bar" aria-label="Select delivery address">
+    <div class="home-addr-left">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#4b3f8f" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex-shrink:0;">
+        <path d="M21 10c0 7-9 13-9 13S3 17 3 10a9 9 0 1 1 18 0z"/><circle cx="12" cy="10" r="3"/>
+      </svg>
+      <div class="home-addr-text">
+        {% if default_address %}
+          <span class="home-addr-label">Deliver to {{ default_address.label }}</span>
+          <span class="home-addr-line">{{ default_address.address_text }}</span>
+        {% elif is_customer %}
+          <span class="home-addr-label">Add Delivery Address</span>
+          <span class="home-addr-line">Save Home, College, Hostel, Office or Other</span>
+        {% else %}
+          <span class="home-addr-label">Select Delivery Address</span>
+          <span class="home-addr-line">Sign in to save addresses for fast checkout</span>
+        {% endif %}
+      </div>
+    </div>
+    <span style="font-weight:700; font-size:0.8rem; color:#4b3f8f; white-space:nowrap;">Change &rsaquo;</span>
+  </a>
+
+  <!-- 2. Product Search Bar -->
+  <form method="get" action="{{ url_for('shop') }}" class="home-search-form" role="search">
+    <div class="home-search-input">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#6b5c4f" stroke-width="2" aria-hidden="true" style="flex-shrink:0;">
+        <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
+      </svg>
+      <input type="search" name="q" placeholder="Search puffs, cakes, cookies, coffee..." aria-label="Search bakery products">
+    </div>
+    <button type="submit" class="btn-sm" style="min-height:46px; padding:0 16px; border-radius:12px;">Search</button>
+  </form>
+
+  <!-- 3. Menu Categories Strip -->
+  <div class="cat-strip" role="navigation" aria-label="Menu categories">
+    <a href="{{ url_for('shop') }}" class="cat-chip">
+      <span class="cat-chip-icon" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg></span>
+      <span>All Menu</span>
+    </a>
+    <a href="{{ url_for('shop', group='for_1') }}" class="cat-chip">
+      <span class="cat-chip-icon" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="4"/><path d="M5 20a7 7 0 0 1 14 0"/></svg></span>
+      <span>Combo for 1 Person</span>
+    </a>
+    <a href="{{ url_for('shop', group='for_2') }}" class="cat-chip">
+      <span class="cat-chip-icon" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="9" cy="8" r="3"/><circle cx="16" cy="9" r="2.5"/><path d="M3 19a6 6 0 0 1 12 0"/><path d="M14 19a5 5 0 0 1 7 0"/></svg></span>
+      <span>Combo for 2 People</span>
+    </a>
+    <a href="{{ url_for('shop', group='parties') }}" class="cat-chip">
+      <span class="cat-chip-icon" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 21v-8H4v8"/><path d="M2 21h20"/><path d="M12 3v4"/><path d="M6 13V9a6 6 0 0 1 12 0v4"/></svg></span>
+      <span>Parties</span>
+    </a>
+    <a href="{{ url_for('shop', group='house_parties') }}" class="cat-chip">
+      <span class="cat-chip-icon" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/></svg></span>
+      <span>House Parties</span>
+    </a>
+    <a href="{{ url_for('shop', group='other_events') }}" class="cat-chip">
+      <span class="cat-chip-icon" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg></span>
+      <span>Other Events</span>
+    </a>
+    <a href="{{ url_for('bulk_orders') }}" class="cat-chip">
+      <span class="cat-chip-icon" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></svg></span>
+      <span>Bulk Orders</span>
+    </a>
+  </div>
+
+  <!-- 4. Offer Banner -->
+  {% if solemn %}
+    <div class="flash info" role="note">
+      Observing <strong>{{ solemn.name }}</strong> today &mdash; festive offers are paused.
+    </div>
+  {% else %}
+    <a href="{{ url_for('events_page') }}" class="home-offer-banner">
+      <div>
+        <strong>{% if featured_offer %}{{ featured_offer.name }}{% else %}Freshly Baked &middot; Festival &amp; Star Offers{% endif %}</strong>
+        <span>
+          {% if featured_offer %}
+            {% if featured_offer.offer_type == 'percent' %}{{ "%.0f"|format(featured_offer.value) }}% off{% elif featured_offer.offer_type == 'flat' %}{{ featured_offer.value|inr }} off{% else %}Combo deal ({{ featured_offer.value|inr }} off){% endif %}
+            {% if featured_offer.product_name %} on {{ featured_offer.product_name }}{% endif %}
+            &middot; Tap to view all offers
+          {% else %}
+            Explore {{ offer_count }} active offer{{ '' if offer_count == 1 else 's' }}, Star Membership &amp; festival specials
+          {% endif %}
+        </span>
+      </div>
+      <span style="font-size:1.4rem; color:#fff8ee;" aria-hidden="true">&rsaquo;</span>
+    </a>
+  {% endif %}
+{% endif %}
+
+<!-- Compact Brand Hero -->
+<section class="card" style="background: linear-gradient(155deg, #43281c 0%, #3b2318 60%, #2c1911 100%); color:#fbf3e8; border:0; padding:24px 20px; text-align:center;">
+  <div style="margin-bottom:6px;">
     {{ saranya_wordmark('dark', show_bakery=true, size_class='hero-wm') }}
   </div>
-  <div style="font-size:0.74rem; letter-spacing:0.16em; color:rgba(251,243,232,0.78); margin-bottom:14px;">
+  <div style="font-size:0.72rem; letter-spacing:0.15em; color:rgba(251,243,232,0.78); margin-bottom:8px;">
     {{ bakery_caption }}
   </div>
-  <h1 style="font-family:Georgia, 'Times New Roman', serif; font-weight:400; font-size:clamp(1.7rem, 3.6vw, 2.3rem); margin:0 0 10px; color:#fff8ee;">
+  <h1 style="font-family:Georgia, 'Times New Roman', serif; font-weight:400; font-size:clamp(1.35rem, 3.2vw, 2rem); margin:0 0 6px; color:#fff8ee;">
     Freshly baked. Made with care.
   </h1>
-  <p style="max-width:560px; margin:0 auto; color:rgba(251,243,232,0.86); font-size:1rem;">
-    Browse our daily menu and value combos, request bulk catering packs, explore festival &amp; Star member offers, or sign in to manage your orders.
-  </p>
   {% if is_customer and customer %}
-    <div style="margin-top:16px;">
-      <span class="badge {{ customer.badge_class }}" style="font-size:0.9rem; padding:6px 14px;">Signed in: {{ customer.name }} · {{ customer.badge_label }}</span>
+    <div style="margin-top:8px;">
+      <span class="badge {{ customer.badge_class }}" style="font-size:0.84rem; padding:4px 12px;">{{ customer.name }} &middot; {{ customer.badge_label }}</span>
     </div>
   {% elif is_owner %}
-    <div style="margin-top:16px;">
-      <span class="badge" style="background:rgba(255,255,255,0.16); color:#fff; border:1px solid rgba(255,255,255,0.35); padding:6px 14px;">Signed in as Owner ({{ current_user }})</span>
+    <div style="margin-top:8px;">
+      <span class="badge" style="background:rgba(255,255,255,0.16); color:#fff; border:1px solid rgba(255,255,255,0.35); padding:4px 12px;">Signed in as Owner ({{ current_user }})</span>
     </div>
   {% endif %}
 </section>
 
+<!-- 5. Featured Product Cards (for customers & guests) -->
+{% if not is_owner and featured_products %}
+<div class="card" style="padding:14px;">
+  <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:10px;">
+    <h2 style="margin:0; font-size:1.08rem;">Fresh Picks</h2>
+    <a href="{{ url_for('shop') }}" style="font-size:0.84rem; font-weight:700; text-decoration:none;">View full menu &rarr;</a>
+  </div>
+  <div class="home-prod-grid">
+    {% for p in featured_products %}
+      {% set p_img_url = product_image_url(p.name, p.image_path) %}
+      {% set in_cart = cart.get(p.id|string, 0) %}
+      <div class="sb-card-anim" style="border:1px solid var(--border); border-radius:12px; padding:8px; display:flex; flex-direction:column; gap:5px; background:#fff;">
+        <div class="prod-media {{ 'is-oos' if p.stock <= 0 }}">
+          {% if p_img_url %}
+            <img src="{{ p_img_url }}" alt="{{ p.name }}" loading="lazy">
+          {% else %}
+            <div class="prod-placeholder"><span>Photo placeholder</span></div>
+          {% endif %}
+          <div class="diet-corner">
+            {% if p.dietary_type == 'eggless' %}<span class="diet-chip diet-eggless">Eggless</span>{% elif p.dietary_type == 'egg' %}<span class="diet-chip diet-egg">Egg</span>{% endif %}
+          </div>
+          {% if p.stock > 0 %}
+            <form method="post" action="{{ url_for('cart_add') }}" class="fab-cart-slot" style="margin:0;">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <input type="hidden" name="product_id" value="{{ p.id }}">
+              <input type="hidden" name="qty" value="1">
+              <input type="hidden" name="next" value="{{ url_for('home') }}">
+              <button type="submit" class="fab-add-btn" aria-label="Add {{ p.name }} to cart">{% if in_cart %}{{ in_cart }}{% else %}+{% endif %}</button>
+            </form>
+          {% endif %}
+        </div>
+        <div style="font-size:0.98rem; font-weight:800; font-variant-numeric:tabular-nums;">{{ p.price | inr }}</div>
+        <div style="font-weight:700; font-size:0.86rem; line-height:1.25;">{{ p.name }}</div>
+        {% if p.stock <= 0 %}<span class="badge low" style="font-size:0.68rem; align-self:flex-start;">Out of stock</span>{% endif %}
+      </div>
+    {% endfor %}
+  </div>
+</div>
+{% endif %}
+
+<!-- Existing Navigation Cards -->
 <div style="display:grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 16px;">
   <a href="{{ url_for('shop') }}" class="card" style="text-decoration:none; color:inherit; display:flex; flex-direction:column; gap:8px; margin-bottom:0;">
     <h2 style="margin:0; color:var(--brand);">Menu</h2>
@@ -65,10 +195,10 @@
     <span class="btn btn-sm" style="align-self:flex-start;">Open Billing &rarr;</span>
   </a>
   {% elif is_customer %}
-  <a href="{{ url_for('my_orders') }}" class="card" style="text-decoration:none; color:inherit; display:flex; flex-direction:column; gap:8px; margin-bottom:0; border-color:#e0b354; background:#fffaf0;">
-    <h2 style="margin:0; color:#7c4d00;">My Orders &amp; Account</h2>
-    <p class="muted" style="margin:0; flex:1;">Track your orders, download bills, view your loyalty badge, and manage your birthday (day &amp; month only).</p>
-    <span class="btn btn-sm" style="align-self:flex-start;">Open My Orders &rarr;</span>
+  <a href="{{ url_for('customer_account') }}" class="card" style="text-decoration:none; color:inherit; display:flex; flex-direction:column; gap:8px; margin-bottom:0; border-color:#e0b354; background:#fffaf0;">
+    <h2 style="margin:0; color:#7c4d00;">My Account &amp; Orders</h2>
+    <p class="muted" style="margin:0; flex:1;">Track orders, manage saved addresses, wishlist, reminders, refunds, and your loyalty badge.</p>
+    <span class="btn btn-sm" style="align-self:flex-start;">Open My Account &rarr;</span>
   </a>
   {% else %}
   <a href="{{ url_for('login') }}" class="card" style="text-decoration:none; color:inherit; display:flex; flex-direction:column; gap:8px; margin-bottom:0; border-color:#e5cda8; background:#fffaf2;">

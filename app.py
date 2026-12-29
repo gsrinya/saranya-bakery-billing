@@ -232,6 +232,30 @@ CREATE TABLE IF NOT EXISTS star_subscriptions (
     FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE CASCADE
 );
 
+CREATE TABLE IF NOT EXISTS customer_addresses (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    customer_id INTEGER NOT NULL,
+    label TEXT NOT NULL CHECK (label IN ('Home', 'College', 'Hostel', 'Office', 'Other')),
+    address_text TEXT NOT NULL,
+    landmark TEXT,
+    phone TEXT,
+    is_default INTEGER NOT NULL DEFAULT 0 CHECK (is_default IN (0, 1)),
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS order_ratings (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    bill_id INTEGER UNIQUE NOT NULL,
+    customer_id INTEGER NOT NULL,
+    stars INTEGER NOT NULL CHECK (stars >= 1 AND stars <= 5),
+    note TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    FOREIGN KEY (bill_id) REFERENCES bills(id) ON DELETE CASCADE,
+    FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE CASCADE
+);
+
 CREATE TABLE IF NOT EXISTS offer_redemptions (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     offer_id INTEGER NOT NULL,
@@ -752,10 +776,17 @@ OWNER_ONLY_PREFIXES = (
     "/waste",
 )
 
+ADDRESS_LABELS = ("Home", "College", "Hostel", "Office", "Other")
+
 CUSTOMER_ONLY_PREFIXES = (
     "/checkout",
     "/my-orders",
     "/customer/account",
+    "/customer/profile",
+    "/customer/addresses",
+    "/customer/payments",
+    "/customer/help",
+    "/customer/reminders",
     "/wishlist",
     "/notifications",
     "/cart/add",
@@ -1420,6 +1451,33 @@ def create_app() -> Flask:
                 "ALTER TABLE settings ADD COLUMN free_delivery_min REAL NOT NULL DEFAULT 499.0 "
                 "CHECK (free_delivery_min >= 0)"
             )
+
+        con.execute(
+            """CREATE TABLE IF NOT EXISTS customer_addresses (
+                   id INTEGER PRIMARY KEY AUTOINCREMENT,
+                   customer_id INTEGER NOT NULL,
+                   label TEXT NOT NULL CHECK (label IN ('Home', 'College', 'Hostel', 'Office', 'Other')),
+                   address_text TEXT NOT NULL,
+                   landmark TEXT,
+                   phone TEXT,
+                   is_default INTEGER NOT NULL DEFAULT 0 CHECK (is_default IN (0, 1)),
+                   created_at TEXT NOT NULL,
+                   FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE CASCADE
+               )"""
+        )
+        con.execute(
+            """CREATE TABLE IF NOT EXISTS order_ratings (
+                   id INTEGER PRIMARY KEY AUTOINCREMENT,
+                   bill_id INTEGER UNIQUE NOT NULL,
+                   customer_id INTEGER NOT NULL,
+                   stars INTEGER NOT NULL CHECK (stars >= 1 AND stars <= 5),
+                   note TEXT,
+                   created_at TEXT NOT NULL,
+                   updated_at TEXT NOT NULL,
+                   FOREIGN KEY (bill_id) REFERENCES bills(id) ON DELETE CASCADE,
+                   FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE CASCADE
+               )"""
+        )
 
         fest_cols = {r[1] for r in con.execute("PRAGMA table_info(festival_dates)").fetchall()}
         if "religion" not in fest_cols:
@@ -3030,6 +3088,8 @@ def create_app() -> Flask:
         if active_group != "all" and active_group not in MENU_GROUP_LABELS:
             active_group = "all"
         filter_group = None if active_group == "all" else active_group
+        search_q = request.args.get("q", "").strip()[:80]
+        search_low = search_q.lower()
 
         rows = con.execute(
             "SELECT id, name, price, stock, dietary_type, menu_group, description, image_path, "
@@ -3042,6 +3102,11 @@ def create_app() -> Flask:
             if (not p["available_from"] or p["available_from"] <= today_iso)
             and (not p["available_to"] or p["available_to"] >= today_iso)
             and (not filter_group or (p["menu_group"] or "for_1") == filter_group)
+            and (
+                not search_low
+                or search_low in (p["name"] or "").lower()
+                or search_low in (p["description"] or "").lower()
+            )
         ]
         combos_public = fetch_combos_enriched(
             con,
@@ -3167,6 +3232,7 @@ def create_app() -> Flask:
             combos=combos_public,
             active_group=active_group,
             active_event=active_event,
+            search_q=search_q,
             event_summary_cards=event_summary_cards,
             event_sections=event_sections,
             customer=customer_summary,
@@ -3946,12 +4012,24 @@ def create_app() -> Flask:
                     )
                 return redirect(url_for("my_order_detail", bill_id=bill_id))
 
+        saved_addresses = [
+            dict(r)
+            for r in con.execute(
+                "SELECT id, label, address_text, landmark, phone, is_default "
+                "FROM customer_addresses WHERE customer_id=? "
+                "ORDER BY is_default DESC, id DESC",
+                (cid,),
+            ).fetchall()
+        ]
+        default_addr = saved_addresses[0] if saved_addresses else None
         return render_template(
             "checkout.html",
             cart_summary=summary,
             customer=cust,
             is_star=is_star,
             form=form,
+            saved_addresses=saved_addresses,
+            default_addr_id=default_addr["id"] if default_addr else None,
             preorder_notice_hours=notice_hours,
             min_preorder_str=min_preorder_dt.strftime("%Y-%m-%dT%H:%M"),
             idempotency_key=secrets.token_urlsafe(24),
@@ -3966,7 +4044,17 @@ def create_app() -> Flask:
         summary = get_customer_summary(con, cid, settings)
         if summary is None:
             abort(404, description="Customer profile not found.")
-        orders = con.execute(
+        bulk_min = int(settings.get("bulk_min_items", 25))
+        tab = request.args.get("tab", "regular").strip().lower()
+        if tab not in ("regular", "bulk"):
+            tab = "regular"
+        order_filter = request.args.get("filter", "all").strip().lower()
+        if order_filter not in ("all", "refunds"):
+            order_filter = "all"
+        raw_limit = parse_non_negative_int(request.args.get("limit", "5"))
+        limit = max(5, min(100, raw_limit or 5))
+
+        rows = con.execute(
             """SELECT b.id, b.day, b.total, b.status, b.order_source,
                       b.fulfillment_type, b.order_status, b.payment_method,
                       b.payment_status, b.offer_saving, b.is_bulk_request,
@@ -3980,13 +4068,69 @@ def create_app() -> Flask:
                WHERE b.customer_id = ?
                GROUP BY b.id
                ORDER BY b.id DESC
-               LIMIT 100""",
+               LIMIT 200""",
             (cid,),
         ).fetchall()
+
+        bill_ids = [int(r["id"]) for r in rows]
+        items_by_bill: dict[int, list[dict]] = {bid: [] for bid in bill_ids}
+        ratings_by_bill: dict[int, dict] = {}
+        if bill_ids:
+            ph = ",".join("?" for _ in bill_ids)
+            for ir in con.execute(
+                f"SELECT bill_id, product_name, qty, combo_name FROM bill_items "
+                f"WHERE bill_id IN ({ph}) ORDER BY id ASC",
+                tuple(bill_ids),
+            ).fetchall():
+                items_by_bill[int(ir["bill_id"])].append(dict(ir))
+            for rr in con.execute(
+                f"SELECT bill_id, stars, note FROM order_ratings WHERE bill_id IN ({ph}) AND customer_id=?",
+                (*bill_ids, cid),
+            ).fetchall():
+                ratings_by_bill[int(rr["bill_id"])] = {"stars": int(rr["stars"]), "note": rr["note"] or ""}
+
+        regular_orders = []
+        bulk_orders = []
+        refund_orders = []
+        for r in rows:
+            d = dict(r)
+            bid = int(d["id"])
+            line_list = items_by_bill.get(bid, [])
+            d["preview_items"] = line_list[:2]
+            d["more_items_count"] = max(0, len(line_list) - 2)
+            d["rating"] = ratings_by_bill.get(bid)
+            d["can_rate"] = d["status"] == "active" and d["order_status"] == "delivered"
+            is_bulk = bool(d["is_bulk_request"]) or int(d["item_count"]) >= bulk_min
+            d["is_bulk_order"] = is_bulk
+            if d["refund_status"] in ("pending", "completed"):
+                refund_orders.append(d)
+            if is_bulk:
+                bulk_orders.append(d)
+            else:
+                regular_orders.append(d)
+
+        if order_filter == "refunds":
+            filtered = refund_orders
+        elif tab == "bulk":
+            filtered = bulk_orders
+        else:
+            filtered = regular_orders
+
+        visible = filtered[:limit]
+        has_more = len(filtered) > limit
         return render_template(
             "my_orders.html",
             customer=summary,
-            orders=orders,
+            orders=visible,
+            tab=tab,
+            order_filter=order_filter,
+            regular_count=len(regular_orders),
+            bulk_count=len(bulk_orders),
+            refund_count=len(refund_orders),
+            total_count=len(filtered),
+            has_more=has_more,
+            next_limit=limit + 5,
+            limit=limit,
             settings=settings,
         )
 
@@ -4039,6 +4183,11 @@ def create_app() -> Flask:
             and bill["status"] == "active"
             and bill["order_status"] == "new"
         )
+        rating_row = con.execute(
+            "SELECT stars, note, updated_at FROM order_ratings WHERE bill_id=? AND customer_id=?",
+            (bill_id, cid),
+        ).fetchone()
+        can_rate = bill["status"] == "active" and bill["order_status"] == "delivered"
         return render_template(
             "my_order_detail.html",
             bill=bill,
@@ -4046,10 +4195,104 @@ def create_app() -> Flask:
             item_count=sum(i["qty"] for i in items),
             can_pay_razorpay=can_pay_razorpay,
             can_cancel_order=can_cancel_order,
+            can_rate=can_rate,
+            rating=dict(rating_row) if rating_row else None,
             razorpay_ready=rzp_cfg["configured"],
             razorpay_error=rzp_cfg["error"],
             customer_email=g.user["email"] or "",
         )
+
+    @application.post("/my-orders/<int:bill_id>/reorder")
+    @customer_required
+    def customer_reorder(bill_id: int):
+        con = get_db()
+        cid = g.user["customer_id"]
+        bill = con.execute(
+            "SELECT id FROM bills WHERE id=? AND customer_id=?", (bill_id, cid)
+        ).fetchone()
+        if bill is None:
+            abort(404, description="Order not found.")
+        rows = con.execute(
+            "SELECT product_id, product_name, qty FROM bill_items WHERE bill_id=? ORDER BY id ASC",
+            (bill_id,),
+        ).fetchall()
+        today_iso = date.today().isoformat()
+        cart = get_cart_dict()
+        added_count = 0
+        skipped: list[str] = []
+        clamped: list[str] = []
+        for r in rows:
+            pid = r["product_id"]
+            if pid is None:
+                skipped.append(r["product_name"])
+                continue
+            prod = con.execute(
+                "SELECT id, name, stock, available_from, available_to FROM products WHERE id=?",
+                (pid,),
+            ).fetchone()
+            if prod is None:
+                skipped.append(r["product_name"])
+                continue
+            if (prod["available_from"] and prod["available_from"] > today_iso) or (
+                prod["available_to"] and prod["available_to"] < today_iso
+            ):
+                skipped.append(prod["name"])
+                continue
+            stock = int(prod["stock"])
+            if stock <= 0:
+                skipped.append(prod["name"])
+                continue
+            want = cart.get(str(pid), 0) + int(r["qty"])
+            if want > stock:
+                want = stock
+                clamped.append(f"{prod['name']} (capped at {stock})")
+            cart[str(pid)] = want
+            added_count += 1
+        set_cart_dict(cart)
+        if added_count > 0:
+            msg = f"Added {added_count} item{'s' if added_count != 1 else ''} from Order #{bill_id} to your cart at current prices."
+            if clamped:
+                msg += " Adjusted stock: " + ", ".join(clamped) + "."
+            if skipped:
+                msg += " Unavailable/skipped: " + ", ".join(skipped) + "."
+            flash(msg, "success")
+            return redirect(url_for("cart_view"))
+        flash("None of the items from that order are currently available in stock.", "error")
+        return redirect(url_for("my_orders"))
+
+    @application.post("/my-orders/<int:bill_id>/rate")
+    @customer_required
+    def rate_customer_order(bill_id: int):
+        con = get_db()
+        cid = g.user["customer_id"]
+        return_to = safe_next_url(request.form.get("next"), url_for("my_order_detail", bill_id=bill_id))
+        bill = con.execute(
+            "SELECT id, status, order_status FROM bills WHERE id=? AND customer_id=?",
+            (bill_id, cid),
+        ).fetchone()
+        if bill is None:
+            abort(404, description="Order not found.")
+        if bill["status"] != "active" or bill["order_status"] != "delivered":
+            flash("You can rate an order only after it has been delivered.", "error")
+            return redirect(return_to)
+        stars = parse_non_negative_int(request.form.get("stars"))
+        note = request.form.get("note", "").strip()[:240]
+        if stars is None or not (1 <= stars <= 5):
+            flash("Please choose a rating between 1 and 5 stars.", "error")
+            return redirect(return_to)
+        now_iso = datetime.now().isoformat(timespec="seconds")
+        with transaction(con):
+            con.execute(
+                """INSERT INTO order_ratings(bill_id, customer_id, stars, note, created_at, updated_at)
+                   VALUES(?, ?, ?, ?, ?, ?)
+                   ON CONFLICT(bill_id) DO UPDATE SET
+                       stars=excluded.stars,
+                       note=excluded.note,
+                       updated_at=excluded.updated_at""",
+                (bill_id, cid, stars, note or None, now_iso, now_iso),
+            )
+        flash(f"Thank you! Your {stars}-star rating for Order #{bill_id} was saved.", "success")
+        return redirect(return_to)
 
     @application.post("/my-orders/<int:bill_id>/cancel")
     @customer_required
@@ -4337,13 +4580,246 @@ def create_app() -> Flask:
                 (cid,),
             ).fetchall()
         ]
+        saved_address_count = int(
+            con.execute("SELECT COUNT(*) FROM customer_addresses WHERE customer_id=?", (cid,)).fetchone()[0]
+        )
+        wishlist_count = int(
+            con.execute("SELECT COUNT(*) FROM wishlists WHERE customer_id=?", (cid,)).fetchone()[0]
+        )
+        reminder_count = int(
+            con.execute("SELECT COUNT(*) FROM stock_reminders WHERE customer_id=? AND status='pending'", (cid,)).fetchone()[0]
+        )
+        refund_pending_count = int(
+            con.execute("SELECT COUNT(*) FROM bills WHERE customer_id=? AND refund_status='pending'", (cid,)).fetchone()[0]
+        )
+        today_iso = date.today().isoformat()
+        solemn = is_solemn_day(con, today_iso)
+        active_offer_count = 0 if solemn else int(
+            con.execute(
+                "SELECT COUNT(*) FROM offers WHERE is_active=1 AND start_date<=? AND end_date>=?",
+                (today_iso, today_iso),
+            ).fetchone()[0]
+        )
         return render_template(
             "customer_account.html",
             customer=summary,
             my_bills=my_bills,
             settings=settings,
             unread_notifications=unread_notifications,
+            saved_address_count=saved_address_count,
+            wishlist_count=wishlist_count,
+            reminder_count=reminder_count,
+            refund_pending_count=refund_pending_count,
+            active_offer_count=active_offer_count,
         )
+
+    @application.post("/customer/profile")
+    @customer_required
+    def update_customer_profile():
+        con = get_db()
+        cid = g.user["customer_id"]
+        name = request.form.get("name", "").strip()[:80]
+        phone_raw = request.form.get("phone", "").strip()
+        phone_val, phone_ok = parse_phone(phone_raw)
+        if not name:
+            flash("Please enter your name.", "error")
+        elif phone_raw and not phone_ok:
+            flash("Please enter a valid phone number (7–15 digits).", "error")
+        else:
+            with transaction(con):
+                con.execute(
+                    "UPDATE customers SET name=?, phone=? WHERE id=?",
+                    (name, phone_val, cid),
+                )
+            flash("Profile details updated.", "success")
+        return redirect(url_for("customer_account"))
+
+    @application.route("/customer/addresses", methods=["GET", "POST"])
+    @customer_required
+    def customer_addresses():
+        con = get_db()
+        cid = g.user["customer_id"]
+        cust = con.execute("SELECT name, phone FROM customers WHERE id=?", (cid,)).fetchone()
+        if request.method == "POST":
+            label = request.form.get("label", "Home").strip()
+            address_text = request.form.get("address_text", "").strip()[:400]
+            landmark = request.form.get("landmark", "").strip()[:120]
+            phone_raw = request.form.get("phone", "").strip()
+            make_default = request.form.get("is_default") == "1"
+            phone_val, phone_ok = parse_phone(phone_raw)
+            if label not in ADDRESS_LABELS:
+                flash("Choose a valid address label (Home, College, Hostel, Office, or Other).", "error")
+            elif len(address_text) < 8:
+                flash("Please enter the full address (at least 8 characters).", "error")
+            elif phone_raw and not phone_ok:
+                flash("Please enter a valid phone number (7–15 digits).", "error")
+            else:
+                now_iso = datetime.now().isoformat(timespec="seconds")
+                with transaction(con):
+                    existing_cnt = int(
+                        con.execute("SELECT COUNT(*) FROM customer_addresses WHERE customer_id=?", (cid,)).fetchone()[0]
+                    )
+                    is_def = 1 if (make_default or existing_cnt == 0) else 0
+                    if is_def:
+                        con.execute("UPDATE customer_addresses SET is_default=0 WHERE customer_id=?", (cid,))
+                    con.execute(
+                        """INSERT INTO customer_addresses(
+                               customer_id, label, address_text, landmark, phone, is_default, created_at
+                           ) VALUES(?,?,?,?,?,?,?)""",
+                        (cid, label, address_text, landmark or None, phone_val, is_def, now_iso),
+                    )
+                flash(f"Saved '{label}' address.", "success")
+                return redirect(url_for("customer_addresses"))
+        addresses = [
+            dict(r)
+            for r in con.execute(
+                "SELECT * FROM customer_addresses WHERE customer_id=? ORDER BY is_default DESC, id DESC",
+                (cid,),
+            ).fetchall()
+        ]
+        return render_template(
+            "customer_addresses.html",
+            addresses=addresses,
+            address_labels=ADDRESS_LABELS,
+            default_phone=(cust["phone"] if cust and cust["phone"] else ""),
+        )
+
+    @application.route("/customer/addresses/<int:addr_id>/edit", methods=["GET", "POST"])
+    @customer_required
+    def edit_customer_address(addr_id: int):
+        con = get_db()
+        cid = g.user["customer_id"]
+        addr = con.execute(
+            "SELECT * FROM customer_addresses WHERE id=? AND customer_id=?", (addr_id, cid)
+        ).fetchone()
+        if addr is None:
+            abort(404, description="Address not found.")
+        if request.method == "POST":
+            label = request.form.get("label", "Home").strip()
+            address_text = request.form.get("address_text", "").strip()[:400]
+            landmark = request.form.get("landmark", "").strip()[:120]
+            phone_raw = request.form.get("phone", "").strip()
+            make_default = request.form.get("is_default") == "1"
+            phone_val, phone_ok = parse_phone(phone_raw)
+            if label not in ADDRESS_LABELS:
+                flash("Choose a valid address label.", "error")
+            elif len(address_text) < 8:
+                flash("Please enter the full address (at least 8 characters).", "error")
+            elif phone_raw and not phone_ok:
+                flash("Please enter a valid phone number (7–15 digits).", "error")
+            else:
+                with transaction(con):
+                    if make_default:
+                        con.execute("UPDATE customer_addresses SET is_default=0 WHERE customer_id=?", (cid,))
+                    con.execute(
+                        """UPDATE customer_addresses
+                           SET label=?, address_text=?, landmark=?, phone=?,
+                               is_default=CASE WHEN ?=1 THEN 1 ELSE is_default END
+                           WHERE id=? AND customer_id=?""",
+                        (label, address_text, landmark or None, phone_val, 1 if make_default else 0, addr_id, cid),
+                    )
+                flash(f"Updated '{label}' address.", "success")
+                return redirect(url_for("customer_addresses"))
+        return render_template(
+            "customer_address_edit.html",
+            addr=dict(addr),
+            address_labels=ADDRESS_LABELS,
+        )
+
+    @application.post("/customer/addresses/<int:addr_id>/default")
+    @customer_required
+    def set_default_customer_address(addr_id: int):
+        con = get_db()
+        cid = g.user["customer_id"]
+        with transaction(con):
+            row = con.execute(
+                "SELECT id, label FROM customer_addresses WHERE id=? AND customer_id=?", (addr_id, cid)
+            ).fetchone()
+            if row is None:
+                abort(404, description="Address not found.")
+            con.execute("UPDATE customer_addresses SET is_default=0 WHERE customer_id=?", (cid,))
+            con.execute("UPDATE customer_addresses SET is_default=1 WHERE id=? AND customer_id=?", (addr_id, cid))
+        flash(f"'{row['label']}' set as your active delivery address.", "success")
+        return redirect(safe_next_url(request.form.get("next"), url_for("customer_addresses")))
+
+    @application.post("/customer/addresses/<int:addr_id>/delete")
+    @customer_required
+    def delete_customer_address(addr_id: int):
+        con = get_db()
+        cid = g.user["customer_id"]
+        with transaction(con):
+            row = con.execute(
+                "SELECT id, label, is_default FROM customer_addresses WHERE id=? AND customer_id=?",
+                (addr_id, cid),
+            ).fetchone()
+            if row is None:
+                abort(404, description="Address not found.")
+            con.execute("DELETE FROM customer_addresses WHERE id=? AND customer_id=?", (addr_id, cid))
+            if row["is_default"]:
+                nxt = con.execute(
+                    "SELECT id FROM customer_addresses WHERE customer_id=? ORDER BY id DESC LIMIT 1",
+                    (cid,),
+                ).fetchone()
+                if nxt:
+                    con.execute("UPDATE customer_addresses SET is_default=1 WHERE id=?", (nxt["id"],))
+        flash(f"Deleted '{row['label']}' address.", "info")
+        return redirect(url_for("customer_addresses"))
+
+    @application.route("/customer/payments")
+    @customer_required
+    def customer_payments():
+        rzp_cfg = payments.get_razorpay_config()
+        return render_template("customer_payments.html", razorpay_ready=rzp_cfg["configured"])
+
+    @application.route("/customer/help")
+    @customer_required
+    def customer_help():
+        con = get_db()
+        settings = get_settings(con)
+        owner_row = con.execute("SELECT email FROM users WHERE role='owner' AND email IS NOT NULL LIMIT 1").fetchone()
+        return render_template(
+            "customer_help.html",
+            settings=settings,
+            support_email=owner_row["email"] if owner_row else None,
+        )
+
+    @application.route("/customer/reminders")
+    @customer_required
+    def customer_reminders():
+        con = get_db()
+        cid = g.user["customer_id"]
+        pending = [
+            dict(r)
+            for r in con.execute(
+                """SELECT sr.id, sr.product_id, sr.created_at, p.name, p.price, p.stock, p.image_path
+                   FROM stock_reminders sr
+                   JOIN products p ON p.id = sr.product_id
+                   WHERE sr.customer_id=? AND sr.status='pending'
+                   ORDER BY sr.id DESC""",
+                (cid,),
+            ).fetchall()
+        ]
+        alerts = [
+            dict(r)
+            for r in con.execute(
+                """SELECT id, message, is_read, created_at
+                   FROM customer_notifications
+                   WHERE customer_id=?
+                   ORDER BY id DESC LIMIT 30""",
+                (cid,),
+            ).fetchall()
+        ]
+        return render_template("customer_reminders.html", pending=pending, alerts=alerts)
+
+    @application.post("/customer/reminders/<int:rem_id>/delete")
+    @customer_required
+    def delete_customer_reminder(rem_id: int):
+        con = get_db()
+        cid = g.user["customer_id"]
+        with transaction(con):
+            con.execute("DELETE FROM stock_reminders WHERE id=? AND customer_id=?", (rem_id, cid))
+        flash("Reminder removed.", "info")
+        return redirect(url_for("customer_reminders"))
 
     @application.post("/customer/birthday")
     @customer_required
@@ -4464,8 +4940,42 @@ def create_app() -> Flask:
         )
         user = get_current_user_row(con)
         customer_summary = None
+        default_address = None
+        wishlist_ids: set[int] = set()
         if user and user["role"] == "customer" and user["customer_id"]:
-            customer_summary = get_customer_summary(con, user["customer_id"], settings)
+            cid = user["customer_id"]
+            customer_summary = get_customer_summary(con, cid, settings)
+            addr_row = con.execute(
+                "SELECT id, label, address_text, landmark, phone FROM customer_addresses "
+                "WHERE customer_id=? ORDER BY is_default DESC, id DESC LIMIT 1",
+                (cid,),
+            ).fetchone()
+            default_address = dict(addr_row) if addr_row else None
+            wishlist_ids = {
+                int(r[0])
+                for r in con.execute("SELECT product_id FROM wishlists WHERE customer_id=?", (cid,)).fetchall()
+            }
+        featured_offer = None
+        if not solemn:
+            fo = con.execute(
+                """SELECT o.name, o.offer_type, o.value, o.star_only, o.is_birthday,
+                          p.name AS product_name
+                   FROM offers o
+                   LEFT JOIN products p ON p.id = o.product_id
+                   WHERE o.is_active=1 AND o.start_date<=? AND o.end_date>=?
+                   ORDER BY o.star_only ASC, o.id DESC LIMIT 1""",
+                (today_iso, today_iso),
+            ).fetchone()
+            featured_offer = dict(fo) if fo else None
+        featured_products = [
+            dict(p)
+            for p in con.execute(
+                "SELECT id, name, price, stock, dietary_type, menu_group, description, image_path, "
+                "available_from, available_to FROM products ORDER BY id ASC LIMIT 24"
+            ).fetchall()
+            if (not p["available_from"] or p["available_from"] <= today_iso)
+            and (not p["available_to"] or p["available_to"] >= today_iso)
+        ][:8]
         return render_template(
             "home.html",
             offer_count=offer_count,
@@ -4474,6 +4984,11 @@ def create_app() -> Flask:
             solemn=solemn,
             settings=settings,
             customer=customer_summary,
+            default_address=default_address,
+            featured_offer=featured_offer,
+            featured_products=featured_products,
+            wishlist_ids=wishlist_ids,
+            cart=get_cart_dict(),
         )
 
     @application.route("/events")

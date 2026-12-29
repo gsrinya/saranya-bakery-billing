@@ -1,0 +1,109 @@
+{% extends "base.html" %}
+{% block title %}Saved Addresses — {{ bakery_name }}{% endblock %}
+{% block body %}
+<div class="page-head">
+  <div>
+    <h1>Saved Addresses</h1>
+    <div class="muted">Save Home, College, Hostel, Office, or Other for faster checkout.</div>
+  </div>
+  <a href="{{ url_for('customer_account') }}" class="btn btn-secondary btn-sm">&larr; My Account</a>
+</div>
+
+<div class="card" style="padding:14px;">
+  <h2 style="margin-top:0; font-size:1.05rem;">Your Addresses ({{ addresses|length }})</h2>
+  {% if addresses %}
+    {% for a in addresses %}
+      <article class="addr-card {{ 'is-default' if a.is_default }}" data-addr-card="{{ a.id }}">
+        <div class="addr-card-head">
+          <span class="addr-label-icon" aria-hidden="true">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 10c0 7-9 13-9 13S3 17 3 10a9 9 0 1 1 18 0z"/><circle cx="12" cy="10" r="3"/>
+            </svg>
+          </span>
+          <strong>{{ a.label }}</strong>
+          {% if a.is_default %}<span class="badge ok" style="font-size:0.7rem;">Active on Home</span>{% endif %}
+        </div>
+        <div style="font-size:0.9rem; line-height:1.45;">{{ a.address_text }}</div>
+        {% if a.landmark %}<div class="muted" style="font-size:0.82rem; margin-top:2px;">Landmark: {{ a.landmark }}</div>{% endif %}
+        {% if a.phone %}<div class="muted" style="font-size:0.82rem; margin-top:2px;">Phone: {{ a.phone }}</div>{% endif %}
+
+        <div class="addr-actions">
+          {% if not a.is_default %}
+            <form method="post" action="{{ url_for('set_default_customer_address', addr_id=a.id) }}" style="margin:0;">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <button type="submit" class="addr-action-btn accent">Use for delivery</button>
+            </form>
+          {% endif %}
+          <a href="{{ url_for('edit_customer_address', addr_id=a.id) }}" class="addr-action-btn">Edit</a>
+          <button type="button" class="addr-action-btn" data-share-addr="{{ a.label }}: {{ a.address_text }}{% if a.landmark %} ({{ a.landmark }}){% endif %}{% if a.phone %} · Phone: {{ a.phone }}{% endif %}">Share</button>
+          <form method="post" action="{{ url_for('delete_customer_address', addr_id=a.id) }}" style="margin:0;" data-confirm="Delete '{{ a.label }}' address?">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <button type="submit" class="addr-action-btn danger">Delete</button>
+          </form>
+        </div>
+      </article>
+    {% endfor %}
+  {% else %}
+    <div class="empty" style="padding:14px;">No saved addresses yet. Add your first delivery address below!</div>
+  {% endif %}
+  <div id="share-status" class="muted" style="font-size:0.84rem; margin-top:6px;" role="status" aria-live="polite"></div>
+</div>
+
+<div class="card" id="add-address">
+  <h2 style="margin-top:0; font-size:1.1rem;">Add New Address</h2>
+  <form method="post" class="form-stack">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label class="field">
+      Save As
+      <select name="label" required>
+        {% for lbl in address_labels %}
+          <option value="{{ lbl }}">{{ lbl }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label class="field">
+      Full Address
+      <textarea name="address_text" rows="3" maxlength="400" minlength="8" required placeholder="House / flat / hostel room, street, area, city, PIN code"></textarea>
+    </label>
+    <div class="form-grid">
+      <label class="field">
+        Landmark (optional)
+        <input type="text" name="landmark" maxlength="120" placeholder="e.g. Opposite city library">
+      </label>
+      <label class="field">
+        Contact Phone
+        <input type="tel" name="phone" value="{{ default_phone }}" placeholder="10-digit mobile number">
+      </label>
+    </div>
+    <label style="display:inline-flex; align-items:center; gap:8px; font-weight:600; cursor:pointer;">
+      <input type="checkbox" name="is_default" value="1" checked style="width:18px; height:18px;">
+      Set as my default delivery address
+    </label>
+    <button type="submit" class="mobile-full">Add New Address</button>
+  </form>
+</div>
+
+<script nonce="{{ csp_nonce }}">
+(() => {
+  const statusEl = document.getElementById("share-status");
+  document.addEventListener("click", async (e) => {
+    const btn = e.target.closest("[data-share-addr]");
+    if (!btn) return;
+    const text = btn.getAttribute("data-share-addr") || "";
+    try {
+      if (navigator.share) {
+        await navigator.share({ title: "Saved Delivery Address", text });
+        if (statusEl) statusEl.textContent = "Address shared.";
+      } else if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(text);
+        if (statusEl) statusEl.textContent = "Address copied to clipboard — ready to share.";
+      } else {
+        window.prompt("Copy address to share:", text);
+      }
+    } catch {
+      if (statusEl) statusEl.textContent = "Share cancelled.";
+    }
+  });
+})();
+</script>
+{% endblock %}

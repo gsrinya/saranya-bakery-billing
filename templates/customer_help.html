@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}Help &amp; Support — {{ bakery_name }}{% endblock %}
+{% block body %}
+<div class="page-head">
+  <h1>Help &amp; Support</h1>
+  <a href="{{ url_for('customer_account') }}" class="btn btn-secondary btn-sm">&larr; My Account</a>
+</div>
+
+<div class="card">
+  <h2 style="margin-top:0; font-size:1.08rem;">Quick Answers</h2>
+  <div style="display:grid; gap:12px; font-size:0.92rem;">
+    <div>
+      <strong>How do Event Pre-Orders work?</strong>
+      <div class="muted">Tick <em>Schedule as an Event Pre-Order</em> at checkout and choose a future date &amp; time with at least {{ settings.preorder_notice_hours if settings.preorder_notice_hours is not none else 24 }} hours' advance notice. Out-of-stock pre-orderable combos can also be scheduled ahead.</div>
+    </div>
+    <div>
+      <strong>Can I cancel my order?</strong>
+      <div class="muted">Yes — open your order in <strong>My Orders</strong> and tap <strong>Cancel Order</strong> before preparation starts (while status is <em>New</em>). Stock is restored immediately. For paid orders, a refund is marked pending for manual processing by the bakery.</div>
+    </div>
+    <div>
+      <strong>How do Bulk Orders work?</strong>
+      <div class="muted">Bulk packs are separate from the regular menu and require owner acceptance before payment unlocks. Choose a gathering type under <strong>Bulk Orders</strong> or <strong>Menu → Other Events</strong>.</div>
+    </div>
+    <div>
+      <strong>Pickup &amp; Delivery Charges</strong>
+      <div class="muted">Pickup has ₹0 delivery fee. Online orders have a {{ (settings.platform_fee if settings.platform_fee is not none else 5)|inr }} platform fee, and delivery is {{ (settings.delivery_fee if settings.delivery_fee is not none else 30)|inr }} (free on orders of {{ (settings.free_delivery_min if settings.free_delivery_min is not none else 499)|inr }}+).</div>
+    </div>
+  </div>
+</div>
+
+<div class="card">
+  <h2 style="margin-top:0; font-size:1.08rem;">Need to reach the bakery?</h2>
+  {% if support_email %}
+    <p style="margin:0 0 10px;">Email us at <a href="mailto:{{ support_email }}"><strong>{{ support_email }}</strong></a> with your Order # for help with active orders or refunds.</p>
+  {% else %}
+    <p style="margin:0;">Please visit the {{ bakery_name }} counter with your Order # for assistance with active orders or refunds.</p>
+  {% endif %}
+  <div class="actions" style="margin-top:10px;">
+    <a href="{{ url_for('my_orders') }}" class="btn btn-secondary btn-sm">My Orders</a>
+    <a href="{{ url_for('my_orders', filter='refunds') }}" class="btn btn-secondary btn-sm">Check Refunds</a>
+  </div>
+</div>
+{% endblock %}

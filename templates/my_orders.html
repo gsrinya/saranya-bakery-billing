@@ -4,80 +4,147 @@
 <div class="page-head">
   <div>
     <h1>My Orders</h1>
-    <div class="muted">{{ customer.name }} · <span class="badge {{ customer.badge_class }}">{{ customer.badge_label }}</span></div>
+    <div class="muted">{{ customer.name }} &middot; <span class="badge {{ customer.badge_class }}">{{ customer.badge_label }}</span></div>
   </div>
   <div class="actions">
     <a href="{{ url_for('shop') }}" class="btn btn-sm">+ Order More</a>
   </div>
 </div>
 
-<div class="card">
-  {% if orders %}
-  <div class="table-wrap">
-    <table class="responsive">
-      <thead>
-        <tr>
-          <th>Order #</th>
-          <th>Date</th>
-          <th>Type</th>
-          <th>Status</th>
-          <th>Payment</th>
-          <th class="num">Items</th>
-          <th class="num">Total</th>
-          <th>Actions</th>
-        </tr>
-      </thead>
-      <tbody>
-        {% for o in orders %}
-        <tr class="{{ 'row-voided' if o.status == 'voided' }}">
-          <td data-label="Order #"><strong>#{{ o.id }}</strong></td>
-          <td data-label="Date">{{ o.day }}</td>
-          <td data-label="Type">
-            {{ fulfillment_labels.get(o.fulfillment_type, o.fulfillment_type) }}
-            {% if o.is_preorder and o.scheduled_for %}
-              <div style="margin-top:2px;"><span class="badge badge-lunar" style="font-size:0.7rem;">Pre-order · {{ o.scheduled_for|replace('T', ' ') }}</span></div>
-            {% endif %}
-          </td>
-          <td data-label="Status">
-            {% if o.is_bulk_request and o.approval_status == 'pending' %}
-              <span class="badge badge-st-preparing">Awaiting Approval</span>
-            {% elif o.is_bulk_request and o.approval_status == 'rejected' %}
-              <span class="badge low">Rejected</span>
-            {% else %}
-              <span class="badge badge-st-{{ o.order_status }}">{{ order_status_labels.get(o.order_status, o.order_status) }}</span>
-            {% endif %}
-          </td>
-          <td data-label="Payment">
-            {% if o.refund_status == 'pending' %}
-              <span class="badge low">Refund due {{ o.refund_due_amount | inr }}</span>
-            {% elif o.refund_status == 'completed' %}
-              <span class="badge">Refunded</span>
-            {% elif o.payment_status == 'paid' %}
-              <span class="badge ok">Paid</span>
-            {% elif o.payment_status == 'cash_on_pickup' %}
-              <span class="badge">Cash on pickup</span>
-            {% else %}
-              <span class="badge low">{{ payment_status_labels.get(o.payment_status, o.payment_status) }}</span>
-            {% endif %}
-          </td>
-          <td data-label="Items" class="num">{{ o.item_count }}</td>
-          <td data-label="Total" class="num"><strong>{{ o.total | inr }}</strong></td>
-          <td data-label="Actions" class="stack-mobile">
-            <div class="actions" style="gap:4px;">
-              <a href="{{ url_for('my_order_detail', bill_id=o.id) }}" class="btn btn-secondary btn-sm">View</a>
-              <a href="{{ url_for('download_customer_bill', bill_id=o.id) }}" class="btn btn-secondary btn-sm">Download Bill</a>
-            </div>
-          </td>
-        </tr>
-        {% endfor %}
-      </tbody>
-    </table>
-  </div>
-  {% else %}
-  <div class="empty">
-    <p>You haven't placed any orders yet.</p>
-    <a href="{{ url_for('shop') }}" class="btn">Browse Fresh Bakery Items</a>
-  </div>
-  {% endif %}
+<!-- Regular / Bulk segmented tabs -->
+<div class="seg-tabs" role="tablist" aria-label="Order history type">
+  <a href="{{ url_for('my_orders', tab='regular') }}" class="seg-tab {{ 'active' if order_filter != 'refunds' and tab == 'regular' }}" role="tab" aria-selected="{{ 'true' if order_filter != 'refunds' and tab == 'regular' else 'false' }}">
+    Regular ({{ regular_count }})
+  </a>
+  <a href="{{ url_for('my_orders', tab='bulk') }}" class="seg-tab {{ 'active' if order_filter != 'refunds' and tab == 'bulk' }}" role="tab" aria-selected="{{ 'true' if order_filter != 'refunds' and tab == 'bulk' else 'false' }}">
+    Bulk ({{ bulk_count }})
+  </a>
 </div>
+
+{% if order_filter == 'refunds' %}
+  <div class="flash info" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+    <span>Showing cancelled orders with refund tracking ({{ refund_count }}).</span>
+    <a href="{{ url_for('my_orders', tab='regular') }}" class="btn btn-secondary btn-sm">Show all orders</a>
+  </div>
+{% elif refund_count > 0 %}
+  <div style="margin-bottom:10px; text-align:right;">
+    <a href="{{ url_for('my_orders', filter='refunds') }}" class="muted" style="font-size:0.84rem; text-decoration:underline;">View Refunds ({{ refund_count }})</a>
+  </div>
+{% endif %}
+
+{% if orders %}
+  {% for o in orders %}
+    <article class="ord-card {{ 'is-voided' if o.status == 'voided' }}" data-order-card="{{ o.id }}">
+      <div class="ord-card-top">
+        <div>
+          <div style="font-weight:800; font-size:1rem;">Order #{{ o.id }}{% if o.is_bulk_order %} <span class="badge badge-bulk" style="font-size:0.68rem;">Bulk</span>{% endif %}</div>
+          <div class="muted" style="font-size:0.78rem;">
+            {{ fulfillment_labels.get(o.fulfillment_type, o.fulfillment_type) }}
+            {% if o.is_preorder and o.scheduled_for %} &middot; Pre-order: {{ o.scheduled_for|replace('T', ' ') }}{% endif %}
+          </div>
+        </div>
+        <div style="text-align:right;">
+          {% if o.is_bulk_request and o.approval_status == 'pending' %}
+            <span class="badge badge-st-preparing">Awaiting Approval</span>
+          {% elif o.is_bulk_request and o.approval_status == 'rejected' %}
+            <span class="badge low">Rejected</span>
+          {% else %}
+            <span class="badge badge-st-{{ o.order_status }}">{{ order_status_labels.get(o.order_status, o.order_status) }}</span>
+          {% endif %}
+          {% if o.refund_status == 'pending' %}
+            <div style="margin-top:3px;"><span class="badge low" style="font-size:0.68rem;">Refund due {{ o.refund_due_amount | inr }}</span></div>
+          {% elif o.refund_status == 'completed' %}
+            <div style="margin-top:3px;"><span class="badge" style="font-size:0.68rem;">Refunded</span></div>
+          {% endif %}
+        </div>
+      </div>
+
+      <div class="ord-items-list">
+        {% if o.preview_items %}
+          {% for it in o.preview_items %}
+            <div class="ord-item-row">
+              <span class="ord-qty-pill">{{ it.qty }} &times;</span>
+              <span>{{ it.product_name }}{% if it.combo_name %} <span class="muted" style="font-size:0.78rem;">({{ it.combo_name }})</span>{% endif %}</span>
+            </div>
+          {% endfor %}
+          {% if o.more_items_count > 0 %}
+            <a href="{{ url_for('my_order_detail', bill_id=o.id) }}" class="ord-more-link">&amp; {{ o.more_items_count }} more</a>
+          {% endif %}
+        {% else %}
+          <div class="muted" style="font-size:0.86rem;">{{ o.item_count }} item{{ '' if o.item_count == 1 else 's' }}</div>
+        {% endif %}
+      </div>
+
+      <div class="ord-meta-row">
+        <span>Ordered: {{ o.day }}, {{ o.created_at[11:16] }}</span>
+        <span><strong>Bill Total: {{ o.total | inr }}</strong></span>
+      </div>
+
+      {% if o.rating %}
+        <div class="muted" style="font-size:0.82rem; margin-bottom:8px;">
+          Your rating: <strong style="color:#a16207;">{{ '★' * o.rating.stars }}{{ '☆' * (5 - o.rating.stars) }}</strong> ({{ o.rating.stars }}/5)
+          {% if o.rating.note %}&middot; &ldquo;{{ o.rating.note }}&rdquo;{% endif %}
+        </div>
+      {% endif %}
+
+      <div class="ord-actions">
+        <a href="{{ url_for('my_order_detail', bill_id=o.id) }}" class="btn btn-secondary btn-sm">View bill</a>
+        <form method="post" action="{{ url_for('customer_reorder', bill_id=o.id) }}" style="margin:0; flex:1 1 100px;">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <button type="submit" class="btn-sm" style="width:100%;">Reorder</button>
+        </form>
+        {% if o.can_rate %}
+          <button type="button" class="btn-secondary btn-sm" data-toggle-rate="{{ o.id }}" style="background:#fff6e5; border-color:#e5cda8; color:#7c4d00;">
+            {{ 'Update rating' if o.rating else 'Rate order' }}
+          </button>
+        {% endif %}
+      </div>
+
+      {% if o.can_rate %}
+      <form method="post" action="{{ url_for('rate_customer_order', bill_id=o.id) }}" id="rate-form-{{ o.id }}" class="is-hidden" style="margin-top:10px; padding-top:10px; border-top:1px dashed #e5cda8;">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <input type="hidden" name="next" value="{{ request.full_path.rstrip('?') }}">
+        <div class="star-picker" role="radiogroup" aria-label="Rate order {{ o.id }}">
+          {% for s in (1, 2, 3, 4, 5) %}
+            <label class="star-radio-lbl">
+              <input type="radio" name="stars" value="{{ s }}" required {{ 'checked' if o.rating and o.rating.stars == s }}>
+              {{ s }} ★
+            </label>
+          {% endfor %}
+        </div>
+        <div style="display:flex; gap:8px; margin-top:8px; flex-wrap:wrap;">
+          <input type="text" name="note" maxlength="240" value="{{ o.rating.note if o.rating else '' }}" placeholder="Short feedback (optional)" style="flex:1; min-width:160px;">
+          <button type="submit" class="btn-sm">Submit rating</button>
+        </div>
+      </form>
+      {% endif %}
+    </article>
+  {% endfor %}
+
+  {% if has_more %}
+    <div style="text-align:center; margin:14px 0;">
+      <a href="{{ url_for('my_orders', tab=tab, filter=order_filter if order_filter != 'all' else None, limit=next_limit) }}" class="btn btn-secondary mobile-full">
+        View more orders ({{ total_count - orders|length }} remaining) &#8964;
+      </a>
+    </div>
+  {% endif %}
+{% else %}
+  <div class="card empty">
+    <p>No {{ 'refunds' if order_filter == 'refunds' else (tab ~ ' orders') }} yet.</p>
+    <a href="{{ url_for('bulk_orders' if tab == 'bulk' and order_filter != 'refunds' else 'shop') }}" class="btn">
+      {{ 'Browse Bulk Menu' if tab == 'bulk' and order_filter != 'refunds' else 'Browse Fresh Bakery Items' }}
+    </a>
+  </div>
+{% endif %}
+
+<script nonce="{{ csp_nonce }}">
+(() => {
+  document.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-toggle-rate]");
+    if (!btn) return;
+    const form = document.getElementById("rate-form-" + btn.dataset.toggleRate);
+    if (form) form.classList.toggle("is-hidden");
+  });
+})();
+</script>
 {% endblock %}

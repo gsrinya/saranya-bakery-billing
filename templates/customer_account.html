@@ -1,16 +1,41 @@
 {% extends "base.html" %}
 {% block title %}My Account — {{ bakery_name }}{% endblock %}
 {% block body %}
-<div class="page-head">
-  <div>
-    <h1>Welcome, {{ customer.name }}</h1>
-    <div class="muted">{{ customer.email }}{% if customer.phone %} · {{ customer.phone }}{% endif %}</div>
+<section class="acct-hero">
+  <div class="acct-hero-top">
+    <div>
+      <h1>{{ customer.name }}</h1>
+      <div class="acct-hero-sub">
+        {% if customer.phone %}{{ customer.phone }}{% else %}No phone added{% endif %}
+        {% if customer.email %} &middot; {{ customer.email }}{% endif %}
+      </div>
+      <div style="margin-top:8px;">
+        <span class="badge {{ customer.badge_class }}" style="font-size:0.78rem; padding:4px 10px;">{{ customer.badge_label }}</span>
+      </div>
+    </div>
+    <button type="button" class="acct-edit-btn" id="toggle-profile-edit" aria-expanded="false" aria-controls="profile-edit-card">Edit</button>
   </div>
-  <div class="actions">
-    <a href="{{ url_for('change_password') }}" class="btn btn-secondary btn-sm">Password &amp; Email</a>
-    <a href="{{ url_for('my_orders') }}" class="btn btn-secondary btn-sm">My Orders</a>
-    <a href="{{ url_for('shop') }}" class="btn btn-sm">Browse Shop</a>
-  </div>
+</section>
+
+<div class="card is-hidden" id="profile-edit-card">
+  <h2 style="margin-top:0; font-size:1.05rem;">Edit Profile</h2>
+  <form method="post" action="{{ url_for('update_customer_profile') }}" class="form-stack">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <div class="form-grid">
+      <label class="field">
+        Full Name
+        <input type="text" name="name" maxlength="80" value="{{ customer.name }}" required>
+      </label>
+      <label class="field">
+        Phone Number
+        <input type="tel" name="phone" value="{{ customer.phone or '' }}" placeholder="10-digit mobile number">
+      </label>
+    </div>
+    <div class="actions">
+      <button type="submit" class="mobile-full">Save Profile</button>
+      <a href="{{ url_for('change_password') }}" class="btn btn-secondary btn-sm">Change Password &amp; Email</a>
+    </div>
+  </form>
 </div>
 
 {% if unread_notifications %}
@@ -29,7 +54,114 @@
 </div>
 {% endif %}
 
-<div class="card">
+<!-- 2x2 Quick Cards -->
+<div class="acct-quick-grid" role="navigation" aria-label="Account shortcuts">
+  <a href="{{ url_for('my_orders') }}" class="acct-quick-card">
+    <span class="acct-quick-icon" aria-hidden="true">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"/><path d="M3 6h18"/><path d="M16 10a4 4 0 0 1-8 0"/></svg>
+    </span>
+    <span class="acct-quick-meta">
+      <span>Orders</span>
+      <span class="acct-quick-sub">Regular &amp; Bulk</span>
+    </span>
+  </a>
+  <a href="{{ url_for('wishlist_view') }}" class="acct-quick-card">
+    <span class="acct-quick-icon" aria-hidden="true">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><circle cx="7" cy="7" r="1.5"/></svg>
+    </span>
+    <span class="acct-quick-meta">
+      <span>Wishlist</span>
+      <span class="acct-quick-sub">{{ wishlist_count }} saved</span>
+    </span>
+  </a>
+  <a href="{{ url_for('events_page') }}" class="acct-quick-card">
+    <span class="acct-quick-icon" aria-hidden="true">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="8" width="18" height="13" rx="2"/><path d="M12 8v13"/><path d="M3 12h18"/><path d="M12 8c-1.5-3-5-3-5-1s3.5 1 5 1zm0 0c1.5-3 5-3 5-1s-3.5 1-5 1z"/></svg>
+    </span>
+    <span class="acct-quick-meta">
+      <span>Coupons</span>
+      <span class="acct-quick-sub">{{ active_offer_count }} active offer{{ '' if active_offer_count == 1 else 's' }}</span>
+    </span>
+  </a>
+  <a href="{{ url_for('customer_help') }}" class="acct-quick-card">
+    <span class="acct-quick-icon" aria-hidden="true">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+    </span>
+    <span class="acct-quick-meta">
+      <span>Help</span>
+      <span class="acct-quick-sub">FAQ &amp; Support</span>
+    </span>
+  </a>
+</div>
+
+<!-- Account Menu List -->
+<div class="acct-list" role="navigation" aria-label="Account settings">
+  <a href="{{ url_for('customer_addresses') }}" class="acct-list-row">
+    <span class="acct-row-icon" aria-hidden="true">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 10c0 7-9 13-9 13S3 17 3 10a9 9 0 1 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
+    </span>
+    <span class="acct-row-text">
+      <span>Saved Addresses</span>
+      <span class="acct-row-sub">{{ saved_address_count }} saved (Home, College, Hostel, Office, Other)</span>
+    </span>
+    <span class="acct-row-chev" aria-hidden="true">&rsaquo;</span>
+  </a>
+  <a href="{{ url_for('customer_payments') }}" class="acct-list-row">
+    <span class="acct-row-icon" aria-hidden="true">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/></svg>
+    </span>
+    <span class="acct-row-text">
+      <span>Payment Options</span>
+      <span class="acct-row-sub">Cash on Pickup &amp; Razorpay (Test Mode)</span>
+    </span>
+    <span class="acct-row-chev" aria-hidden="true">&rsaquo;</span>
+  </a>
+  <a href="{{ url_for('my_orders', filter='refunds') }}" class="acct-list-row">
+    <span class="acct-row-icon" aria-hidden="true">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg>
+    </span>
+    <span class="acct-row-text">
+      <span>Refunds</span>
+      <span class="acct-row-sub">{% if refund_pending_count %}{{ refund_pending_count }} pending refund{{ '' if refund_pending_count == 1 else 's' }}{% else %}Track cancelled order refunds{% endif %}</span>
+    </span>
+    <span class="acct-row-chev" aria-hidden="true">&rsaquo;</span>
+  </a>
+  <a href="#loyalty-section" class="acct-list-row">
+    <span class="acct-row-icon" aria-hidden="true">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="6"/><path d="M15.477 12.89L17 22l-5-3-5 3 1.523-9.11"/></svg>
+    </span>
+    <span class="acct-row-text">
+      <span>Loyalty Badge</span>
+      <span class="acct-row-sub">{{ customer.badge_label }} &middot; Birthday settings</span>
+    </span>
+    <span class="acct-row-chev" aria-hidden="true">&rsaquo;</span>
+  </a>
+  <a href="{{ url_for('customer_reminders') }}" class="acct-list-row">
+    <span class="acct-row-icon" aria-hidden="true">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+    </span>
+    <span class="acct-row-text">
+      <span>Reminders</span>
+      <span class="acct-row-sub">{{ reminder_count }} waiting for restock</span>
+    </span>
+    <span class="acct-row-chev" aria-hidden="true">&rsaquo;</span>
+  </a>
+  <form method="post" action="{{ url_for('logout') }}" style="margin:0;">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <button type="submit" class="acct-list-row is-logout">
+      <span class="acct-row-icon" aria-hidden="true">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+      </span>
+      <span class="acct-row-text">
+        <span>Logout</span>
+        <span class="acct-row-sub">Sign out of your customer account</span>
+      </span>
+    </button>
+  </form>
+</div>
+
+<!-- Loyalty Badge & Birthday -->
+<div class="card" id="loyalty-section">
   <div style="display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:12px;">
     <div>
       <div class="muted" style="font-size:0.85rem;">Your Loyalty Status (last {{ settings.category_window_days }} days)</div>
@@ -51,8 +183,8 @@
 </div>
 
 <div class="card">
-  <h2 style="margin-top:0;">Birthday (Optional — No Year Stored)</h2>
-  <p class="muted" style="margin-top:-4px;">
+  <h2 style="margin-top:0; font-size:1.05rem;">Birthday (Optional — No Year Stored)</h2>
+  <p class="muted" style="margin-top:-4px; font-size:0.88rem;">
     We only ask for your <strong>day and month</strong> — never your birth year.
     {% if customer.category == 'Star' %}
       As a Star subscriber, eligible birthday offers apply automatically on your exact birthday (once per year).
@@ -81,7 +213,7 @@
       </select>
     </label>
     <div>
-      <button type="submit" class="btn-secondary btn-touch">Save birthday</button>
+      <button type="submit" class="btn-secondary btn-touch mobile-full">Save birthday</button>
     </div>
   </form>
   {% if customer.birthday_label %}
@@ -89,45 +221,16 @@
   {% endif %}
 </div>
 
-<div class="card">
-  <h2 style="margin-top:0;">Recent Orders &amp; Bills</h2>
-  {% if my_bills %}
-    <div class="table-wrap">
-      <table class="responsive">
-        <thead>
-          <tr>
-            <th>Order #</th>
-            <th>Date</th>
-            <th>Status</th>
-            <th class="num">Total</th>
-            <th>Actions</th>
-          </tr>
-        </thead>
-        <tbody>
-          {% for b in my_bills %}
-            <tr>
-              <td data-label="Order #"><strong>#{{ b.id }}</strong></td>
-              <td data-label="Date">{{ b.day }}</td>
-              <td data-label="Status">
-                <span class="badge badge-st-{{ b.order_status }}">{{ order_status_labels.get(b.order_status, b.order_status) }}</span>
-              </td>
-              <td data-label="Total" class="num"><strong>{{ b.total | inr }}</strong></td>
-              <td data-label="Actions" class="stack-mobile">
-                <div class="actions" style="gap:4px;">
-                  <a href="{{ url_for('my_order_detail', bill_id=b.id) }}" class="btn btn-secondary btn-sm">View</a>
-                  <a href="{{ url_for('download_customer_bill', bill_id=b.id) }}" class="btn btn-secondary btn-sm">Download</a>
-                </div>
-              </td>
-            </tr>
-          {% endfor %}
-        </tbody>
-      </table>
-    </div>
-  {% else %}
-    <div class="empty">
-      <p>You haven't placed any orders yet.</p>
-      <a href="{{ url_for('shop') }}" class="btn">Start Shopping</a>
-    </div>
-  {% endif %}
-</div>
+<script nonce="{{ csp_nonce }}">
+(() => {
+  const btn = document.getElementById("toggle-profile-edit");
+  const card = document.getElementById("profile-edit-card");
+  if (!btn || !card) return;
+  btn.addEventListener("click", () => {
+    const hidden = card.classList.toggle("is-hidden");
+    btn.setAttribute("aria-expanded", String(!hidden));
+    btn.textContent = hidden ? "Edit" : "Close";
+  });
+})();
+</script>
 {% endblock %}

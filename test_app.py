@@ -4412,3 +4412,266 @@ def test_menu_update_combos_bulk_gatherings_and_preorder_combo(auth_client):
     con.close()
     assert cc_stock == 0
     assert (b_pre, b_deducted) == (1, 0)
+
+
+def test_mobile_customer_panel_all_5_stages(auth_client):
+    owner_c, app = auth_client
+    db_path = app.config["DB"]
+    today_iso = date.today().isoformat()
+
+    # Seed 4 made-up products
+    for pname, cost, price, stock, diet in (
+        ("Butter Croissant", "20", "50", "15", "egg"),
+        ("Veg Puff", "10", "20", "50", "eggless"),
+        ("Masala Bun", "8", "18", "40", "eggless"),
+        ("Almond Cookies", "60", "120", "10", "eggless"),
+    ):
+        post_with_csrf(
+            owner_c,
+            "/products",
+            {"name": pname, "cost": cost, "price": price, "stock": stock, "dietary_type": diet},
+        )
+    con = sqlite3.connect(db_path)
+    pmap = {r[0]: r[1] for r in con.execute("SELECT name, id FROM products").fetchall()}
+    con.close()
+
+    # Register two made-up customers
+    ca = app.test_client()
+    ca.post(
+        "/customer/register",
+        data={
+            "csrf_token": get_csrf(ca, "/customer/register"),
+            "name": "Ananya Mobile",
+            "email": "ananya.mob@example.com",
+            "phone": "9888811223",
+            "password": "mobilepass123",
+            "confirm_password": "mobilepass123",
+        },
+    )
+    cb = app.test_client()
+    cb.post(
+        "/customer/register",
+        data={
+            "csrf_token": get_csrf(cb, "/customer/register"),
+            "name": "Other Mobile",
+            "email": "other.mob@example.com",
+            "phone": "9888899000",
+            "password": "mobilepass456",
+            "confirm_password": "mobilepass456",
+        },
+    )
+
+    # 1) Fixed mobile bottom bar on customer pages; absent on owner pages
+    for path in ("/", "/shop", "/wishlist", "/customer/account", "/cart"):
+        html = ca.get(path).data.decode("utf-8")
+        assert 'class="mobile-bottom-nav no-print"' in html, f"Missing bottom bar on {path}"
+        assert "has-bottom-nav" in html
+        for lbl in ("Home", "Menu", "Wishlist", "Account", "Cart"):
+            assert f"<span>{lbl}</span>" in html
+    assert "mobile-bottom-nav" not in owner_c.get("/billing").data.decode("utf-8")
+
+    # 2) My Account hub + profile edit + ZERO loans / credit cards / cashback / EMI
+    acct_html = ca.get("/customer/account").data.decode("utf-8")
+    for label in ("Orders", "Wishlist", "Coupons", "Help", "Saved Addresses", "Payment Options", "Refunds", "Loyalty Badge", "Reminders", "Logout"):
+        assert label in acct_html, f"Missing {label} in My Account"
+    for banned in ("Instant Loan", "Credit Card", "EMI", "Cashback"):
+        assert not re.search(rf"\b{re.escape(banned)}\b", acct_html, re.IGNORECASE), f"Unexpected {banned}"
+    # Edit profile name & phone
+    post_with_csrf(
+        ca,
+        "/customer/profile",
+        {"name": "Ananya Updated", "phone": "9777766554"},
+        page="/customer/account",
+    )
+    acct2 = ca.get("/customer/account").data.decode("utf-8")
+    assert "Ananya Updated" in acct2 and "9777766554" in acct2
+
+    # Info & utility pages render cleanly (and Payment Options has no loan/credit/EMI offers)
+    pay_html = ca.get("/customer/payments").data.decode("utf-8")
+    assert "Cash on Pickup" in pay_html and "Razorpay (Test Mode)" in pay_html
+    assert "does not offer loans, credit cards, cashback wallets, or EMI" in pay_html
+    assert "Quick Answers" in ca.get("/customer/help").data.decode("utf-8")
+    assert "Restock Alerts" in ca.get("/customer/reminders").data.decode("utf-8")
+
+    # 3) Saved Addresses CRUD, Share button, ownership isolation, Home & Checkout display
+    post_with_csrf(
+        ca,
+        "/customer/addresses",
+        {
+            "label": "Hostel",
+            "address_text": "Room 12, Lotus Ladies Hostel, Main Road, Sample City 500001",
+            "landmark": "Near Central Park",
+            "phone": "9777766554",
+            "is_default": "1",
+        },
+        page="/customer/addresses",
+    )
+    post_with_csrf(
+        ca,
+        "/customer/addresses",
+        {
+            "label": "College",
+            "address_text": "Block B, Sample Engineering College, Campus Road, Sample City 500002",
+            "landmark": "Library Gate",
+            "phone": "9777766554",
+        },
+        page="/customer/addresses",
+    )
+    addr_html = ca.get("/customer/addresses").data.decode("utf-8")
+    assert "Hostel" in addr_html and "College" in addr_html
+    assert "data-share-addr=" in addr_html
+
+    con = sqlite3.connect(db_path)
+    hostel_id, college_id = (
+        con.execute("SELECT id FROM customer_addresses WHERE label='Hostel'").fetchone()[0],
+        con.execute("SELECT id FROM customer_addresses WHERE label='College'").fetchone()[0],
+    )
+    con.close()
+
+    # Other customer gets 404 on Ananya's address edit/delete/default
+    assert cb.get(f"/customer/addresses/{hostel_id}/edit").status_code == 404
+    assert cb.post(
+        f"/customer/addresses/{hostel_id}/delete",
+        data={"csrf_token": get_csrf(cb, "/customer/addresses")},
+    ).status_code == 404
+
+    # Edit College & switch default -> Home displays College address
+    post_with_csrf(
+        ca,
+        f"/customer/addresses/{college_id}/edit",
+        {
+            "label": "Office",
+            "address_text": "Suite 204, Bakery Park Tower, Sample City 500003",
+            "landmark": "Metro Gate 2",
+            "phone": "9666655443",
+            "is_default": "1",
+        },
+        page=f"/customer/addresses/{college_id}/edit",
+    )
+    home_html = ca.get("/").data.decode("utf-8")
+    assert "Deliver to Office" in home_html
+    assert "Suite 204, Bakery Park Tower" in home_html
+    assert "Search puffs, cakes" in home_html
+    assert "Combo for 1 Person" in home_html and "Fresh Picks" in home_html
+
+    # Product search on /shop?q=croissant
+    srch_html = ca.get("/shop?q=croissant").data.decode("utf-8")
+    assert "Butter Croissant" in srch_html
+    assert "Masala Bun" not in srch_html
+
+    # Checkout shows saved address chips
+    post_with_csrf(ca, "/cart/add", {"product_id": str(pmap["Veg Puff"]), "qty": "1"}, page="/shop")
+    co_html = ca.get("/checkout").data.decode("utf-8")
+    assert "Choose a Saved Address" in co_html and "Office" in co_html and "Hostel" in co_html
+
+    # Delete Hostel address cleanly
+    post_with_csrf(ca, f"/customer/addresses/{hostel_id}/delete", {}, page="/customer/addresses")
+    assert "Lotus Ladies Hostel" not in ca.get("/customer/addresses").data.decode("utf-8")
+
+    # 4) Order history: Regular & Bulk tabs, '& X more', View more orders, Reorder, Rate order
+    con = sqlite3.connect(db_path)
+    cid_a = con.execute("SELECT id FROM customers WHERE email='ananya.mob@example.com'").fetchone()[0]
+    with con:
+        # Insert 6 regular orders (first one with 3 items -> '& 1 more') + 1 bulk order
+        for i in range(6):
+            ost = "delivered" if i == 0 else "new"
+            cur = con.execute(
+                """INSERT INTO bills(day, customer_id, customer_name, subtotal, discount_type,
+                   discount_value, discount_amount, taxable_amount, tax_percent, tax_amount, total,
+                   status, order_source, fulfillment_type, order_status, payment_method, payment_status,
+                   created_at)
+                   VALUES(?, ?, 'Ananya Updated', 100, 'percent', 0, 0, 100, 0, 0, 100, 'active', 'online', 'pickup', ?, 'cash_on_pickup', 'paid', ?)""",
+                (today_iso, cid_a, ost, f"{today_iso}T10:0{i}:00"),
+            )
+            bid = cur.lastrowid
+            con.execute(
+                """INSERT INTO bill_items(bill_id, product_id, product_name, qty, unit_cost, unit_price, line_subtotal, line_discount, line_sales, line_tax, line_cost)
+                   VALUES(?, ?, 'Veg Puff', 1, 10, 20, 20, 0, 20, 0, 10)""",
+                (bid, pmap["Veg Puff"]),
+            )
+            if i == 0:
+                deliv_bid = bid
+                for nm in ("Butter Croissant", "Masala Bun"):
+                    con.execute(
+                        """INSERT INTO bill_items(bill_id, product_id, product_name, qty, unit_cost, unit_price, line_subtotal, line_discount, line_sales, line_tax, line_cost)
+                           VALUES(?, ?, ?, 2, 10, 20, 40, 0, 40, 0, 20)""",
+                        (bid, pmap[nm], nm),
+                    )
+            else:
+                new_bid = bid
+        # Bulk order request
+        bcur = con.execute(
+            """INSERT INTO bills(day, customer_id, customer_name, subtotal, discount_type,
+               discount_value, discount_amount, taxable_amount, tax_percent, tax_amount, total,
+               status, order_source, fulfillment_type, order_status, payment_method, payment_status,
+               is_bulk_request, approval_status, created_at)
+               VALUES(?, ?, 'Ananya Updated', 500, 'percent', 0, 0, 500, 0, 0, 500, 'active', 'online', 'pickup', 'new', 'cash_on_pickup', 'unpaid', 1, 'pending', ?)""",
+            (today_iso, cid_a, f"{today_iso}T11:00:00"),
+        )
+        bulk_bid = bcur.lastrowid
+        con.execute(
+            """INSERT INTO bill_items(bill_id, product_id, product_name, qty, unit_cost, unit_price, line_subtotal, line_discount, line_sales, line_tax, line_cost)
+               VALUES(?, ?, 'Veg Puff', 30, 10, 20, 600, 0, 600, 0, 300)""",
+            (bulk_bid, pmap["Veg Puff"]),
+        )
+    con.close()
+
+    # Regular tab defaults to 5 orders and shows 'View more orders'
+    reg_p1 = ca.get("/my-orders?tab=regular").data.decode("utf-8")
+    assert "Regular (6)" in reg_p1 and "Bulk (1)" in reg_p1
+    assert "View more orders" in reg_p1
+    # Limit=10 shows delivered order with '& 1 more' and 'Rate order'
+    reg_all = ca.get("/my-orders?tab=regular&limit=10").data.decode("utf-8")
+    assert "&amp; 1 more" in reg_all
+    assert "Rate order" in reg_all
+    # Bulk tab shows ONLY the bulk order
+    bulk_html = ca.get("/my-orders?tab=bulk").data.decode("utf-8")
+    assert f"Order #{bulk_bid}" in bulk_html
+    assert f"Order #{deliv_bid}" not in bulk_html
+
+    # Rating blocked BEFORE delivered
+    bad_rate = post_with_csrf(
+        ca,
+        f"/my-orders/{new_bid}/rate",
+        {"stars": "5", "note": "Too early"},
+        page="/my-orders",
+        follow_redirects=True,
+    )
+    assert b"only after it has been delivered" in bad_rate.data
+
+    # Invalid rating value (6 stars) rejected on delivered order
+    bad_star = post_with_csrf(
+        ca,
+        f"/my-orders/{deliv_bid}/rate",
+        {"stars": "6"},
+        page=f"/my-orders/{deliv_bid}",
+        follow_redirects=True,
+    )
+    assert b"between 1 and 5 stars" in bad_star.data
+
+    # Valid rating saved on delivered order
+    ok_rate = post_with_csrf(
+        ca,
+        f"/my-orders/{deliv_bid}/rate",
+        {"stars": "5", "note": "Fresh and tasty!"},
+        page=f"/my-orders/{deliv_bid}",
+        follow_redirects=True,
+    )
+    assert b"5-star rating" in ok_rate.data
+    assert "Fresh and tasty!" in ca.get("/my-orders?tab=regular&limit=10").data.decode("utf-8")
+
+    # Reorder re-adds available items from delivered order & skips out-of-stock item cleanly
+    con = sqlite3.connect(db_path)
+    with con:
+        con.execute("UPDATE products SET stock=0 WHERE id=?", (pmap["Masala Bun"],))
+    con.close()
+    reord = post_with_csrf(
+        ca,
+        f"/my-orders/{deliv_bid}/reorder",
+        {},
+        page="/my-orders",
+        follow_redirects=True,
+    )
+    reord_html = reord.data.decode("utf-8")
+    assert "Added 2 items" in reord_html and "Masala Bun" in reord_html
+    assert "Butter Croissant" in reord_html

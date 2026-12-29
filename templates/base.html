@@ -958,7 +958,7 @@
     }
   </style>
 </head>
-<body class="{{ 'theme-' ~ active_theme.key if active_theme }}">
+<body class="{{ 'theme-' ~ active_theme.key if active_theme }}{{ ' has-bottom-nav' if (not is_owner and request.endpoint in ('home', 'shop', 'cart_view', 'checkout', 'wishlist_view', 'bulk_orders', 'events_page', 'my_orders', 'my_order_detail', 'customer_account', 'customer_addresses', 'edit_customer_address', 'customer_payments', 'customer_help', 'customer_reminders', 'change_password')) }}">
   {% from "_brand_logo.html" import saranya_wordmark %}
   <!-- Shared Version C SVG gradients (keeps every wordmark instance tiny & crisp) -->
   <svg width="0" height="0" style="position:absolute; pointer-events:none;" aria-hidden="true">
@@ -1091,6 +1091,45 @@
     {% endfor %}
     {% block body %}{% endblock %}
   </main>
+
+  {% if not is_owner and request.endpoint in ('home', 'shop', 'cart_view', 'checkout', 'wishlist_view', 'bulk_orders', 'events_page', 'my_orders', 'my_order_detail', 'customer_account', 'customer_addresses', 'edit_customer_address', 'customer_payments', 'customer_help', 'customer_reminders', 'change_password') %}
+  <nav class="mobile-bottom-nav no-print" aria-label="Mobile navigation">
+    <a href="{{ url_for('home') }}" class="mbn-item {{ 'active' if request.endpoint == 'home' }}">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9.5"/>
+      </svg>
+      <span>Home</span>
+    </a>
+    <a href="{{ url_for('shop') }}" class="mbn-item {{ 'active' if request.endpoint in ('shop', 'bulk_orders', 'events_page') }}">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/>
+        <rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>
+      </svg>
+      <span>Menu</span>
+    </a>
+    <a href="{{ url_for('wishlist_view') if is_customer else url_for('customer_login', next=url_for('wishlist_view')) }}" class="mbn-item {{ 'active' if request.endpoint == 'wishlist_view' }}">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/>
+        <circle cx="7" cy="7" r="1.5"/>
+      </svg>
+      <span>Wishlist</span>
+    </a>
+    <a href="{{ url_for('customer_account') if is_customer else url_for('customer_login', next=url_for('customer_account')) }}" class="mbn-item {{ 'active' if request.endpoint in ('customer_account', 'customer_addresses', 'edit_customer_address', 'customer_payments', 'customer_help', 'customer_reminders', 'my_orders', 'my_order_detail', 'change_password') }}">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <circle cx="12" cy="8" r="4"/><path d="M4 20a8 8 0 0 1 16 0"/>
+      </svg>
+      <span>Account</span>
+    </a>
+    <a href="{{ url_for('cart_view') }}" class="mbn-item {{ 'active' if request.endpoint in ('cart_view', 'checkout') }}">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <circle cx="9" cy="20" r="1.5"/><circle cx="18" cy="20" r="1.5"/>
+        <path d="M2.5 4H5l2.4 10.2a2 2 0 0 0 2 1.5h7.8a2 2 0 0 0 2-1.6L21 7H6"/>
+      </svg>
+      <span class="mbn-badge {{ 'is-empty' if not cart_count }}" id="mbn-cart-badge">{{ cart_count or 0 }}</span>
+      <span>Cart</span>
+    </a>
+  </nav>
+  {% endif %}
   {% endblock %}
   <script nonce="{{ csp_nonce }}">
   (() => {

@@ -97,6 +97,20 @@
   </div>
 {% endif %}
 
+<form method="get" action="{{ url_for('shop') }}" class="home-search-form" role="search">
+  {% if active_group != 'all' %}<input type="hidden" name="group" value="{{ active_group }}">{% endif %}
+  <div class="home-search-input">
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#6b5c4f" stroke-width="2" aria-hidden="true" style="flex-shrink:0;">
+      <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
+    </svg>
+    <input type="search" name="q" value="{{ search_q or '' }}" placeholder="Search puffs, cakes, cookies, coffee..." aria-label="Search menu items">
+  </div>
+  <button type="submit" class="btn-sm" style="min-height:46px; padding:0 16px; border-radius:12px;">Search</button>
+  {% if search_q %}
+    <a href="{{ url_for('shop', group=active_group if active_group != 'all' else None) }}" class="btn btn-secondary btn-sm" style="min-height:46px;">Clear</a>
+  {% endif %}
+</form>
+
 <div class="preset-pills" role="navigation" aria-label="Filter menu by occasion">
   <a href="{{ url_for('shop') }}" class="preset-pill {{ 'active' if active_group == 'all' }}">All</a>
   {% for gkey, glabel in menu_groups %}
@@ -457,6 +471,11 @@
         p.style.display = "none";
       }
     });
+    const mbnBadge = document.getElementById("mbn-cart-badge");
+    if (mbnBadge) {
+      mbnBadge.textContent = String(count);
+      mbnBadge.classList.toggle("is-empty", count <= 0);
+    }
   };
 
   const setCartQty = async (pid, nextQty, slot) => {

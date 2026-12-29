@@ -164,6 +164,38 @@
   <div class="receipt-foot">Thank you for ordering from {{ bakery_name }}!</div>
 </article>
 
+<div class="card no-print" style="max-width:620px; margin:14px auto 0; display:flex; flex-wrap:wrap; gap:10px; align-items:center; justify-content:space-between;">
+  <form method="post" action="{{ url_for('customer_reorder', bill_id=bill.id) }}" style="margin:0;">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <button type="submit" class="btn-sm">Reorder these items</button>
+  </form>
+  {% if rating %}
+    <div style="font-size:0.88rem;">Your rating: <strong style="color:#a16207;">{{ '★' * rating.stars }}{{ '☆' * (5 - rating.stars) }}</strong> ({{ rating.stars }}/5)</div>
+  {% endif %}
+</div>
+
+{% if can_rate %}
+<div class="card no-print" style="max-width:620px; margin:14px auto 0;">
+  <strong>{{ 'Update your rating' if rating else 'Rate this order' }}</strong>
+  <form method="post" action="{{ url_for('rate_customer_order', bill_id=bill.id) }}" style="margin-top:8px;">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="next" value="{{ url_for('my_order_detail', bill_id=bill.id) }}">
+    <div class="star-picker" role="radiogroup" aria-label="Rate order {{ bill.id }}">
+      {% for s in (1, 2, 3, 4, 5) %}
+        <label class="star-radio-lbl">
+          <input type="radio" name="stars" value="{{ s }}" required {{ 'checked' if rating and rating.stars == s }}>
+          {{ s }} ★
+        </label>
+      {% endfor %}
+    </div>
+    <div style="display:flex; gap:8px; margin-top:8px; flex-wrap:wrap;">
+      <input type="text" name="note" maxlength="240" value="{{ rating.note if rating else '' }}" placeholder="Short feedback (optional)" style="flex:1; min-width:160px;">
+      <button type="submit" class="btn-sm">Save rating</button>
+    </div>
+  </form>
+</div>
+{% endif %}
+
 {% if can_cancel_order %}
 <div class="card no-print" style="max-width:620px; margin:14px auto 0;">
   <strong>Need to cancel?</strong>

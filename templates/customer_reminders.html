@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% block title %}Reminders &amp; Alerts — {{ bakery_name }}{% endblock %}
+{% block body %}
+<div class="page-head">
+  <h1>Reminders &amp; Alerts</h1>
+  <a href="{{ url_for('customer_account') }}" class="btn btn-secondary btn-sm">&larr; My Account</a>
+</div>
+
+<div class="card">
+  <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+    <h2 style="margin:0; font-size:1.08rem;">Restock Alerts ({{ alerts|length }})</h2>
+    {% if alerts %}
+      <form method="post" action="{{ url_for('mark_notifications_read') }}" style="margin:0;">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <input type="hidden" name="next" value="{{ url_for('customer_reminders') }}">
+        <button type="submit" class="btn-secondary btn-sm">Mark all read</button>
+      </form>
+    {% endif %}
+  </div>
+  {% if alerts %}
+    {% for a in alerts %}
+      <div style="padding:9px 0; border-bottom:1px solid #efebe4; font-size:0.9rem;">
+        <div>{% if not a.is_read %}<span class="badge ok" style="font-size:0.68rem;">New</span> {% endif %}{{ a.message }}</div>
+        <div class="muted" style="font-size:0.76rem;">{{ a.created_at[:16]|replace('T', ' ') }}</div>
+      </div>
+    {% endfor %}
+  {% else %}
+    <div class="muted" style="font-size:0.9rem;">No restock alerts yet. Tap <strong>Remind me</strong> on any out-of-stock item in the Menu to be notified once when it returns!</div>
+  {% endif %}
+</div>
+
+<div class="card">
+  <h2 style="margin-top:0; font-size:1.08rem;">Waiting for Restock ({{ pending|length }})</h2>
+  {% if pending %}
+    {% for p in pending %}
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; padding:10px 0; border-bottom:1px solid #efebe4;">
+        <div>
+          <strong>{{ p.name }}</strong>
+          <div class="muted" style="font-size:0.8rem;">{{ p.price | inr }} · requested {{ p.created_at[:10] }}</div>
+        </div>
+        <form method="post" action="{{ url_for('delete_customer_reminder', rem_id=p.id) }}" style="margin:0;">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <button type="submit" class="addr-action-btn danger">Remove</button>
+        </form>
+      </div>
+    {% endfor %}
+  {% else %}
+    <div class="muted" style="font-size:0.9rem;">No pending item reminders.</div>
+  {% endif %}
+</div>
+{% endblock %}
