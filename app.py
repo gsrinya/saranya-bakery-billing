@@ -6,6 +6,7 @@ import hashlib
 import hmac
 import json
 import logging
+import math
 import os
 import re
 import secrets
@@ -45,19 +46,25 @@ from offers_engine import check_offer_below_cost, compute_auto_offers
 import payments
 
 ORDER_STATUS_TRANSITIONS = {
-    "new": ("preparing", "ready", "cancelled"),
-    "preparing": ("ready", "delivered", "cancelled"),
-    "ready": ("delivered", "cancelled"),
+    "new": ("accepted", "preparing", "ready", "cancelled"),
+    "accepted": ("preparing", "ready", "out_for_delivery", "cancelled"),
+    "preparing": ("ready", "out_for_delivery", "delivered", "cancelled"),
+    "ready": ("out_for_delivery", "delivered", "cancelled"),
+    "out_for_delivery": ("delivered", "cancelled"),
     "delivered": (),
     "cancelled": (),
 }
 ORDER_STATUS_LABELS = {
-    "new": "New",
+    "new": "Placed",
+    "accepted": "Accepted",
     "preparing": "Preparing",
     "ready": "Ready",
+    "out_for_delivery": "Out for delivery",
     "delivered": "Delivered",
     "cancelled": "Cancelled",
 }
+DELIVERY_TIMELINE_STEPS = ("new", "accepted", "preparing", "out_for_delivery", "delivered")
+PICKUP_TIMELINE_STEPS = ("new", "accepted", "preparing", "ready", "delivered")
 FULFILLMENT_LABELS = {
     "in_store": "In-store",
     "pickup": "Pickup",
@@ -105,9 +112,12 @@ CREATE TABLE IF NOT EXISTS users (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     username TEXT UNIQUE COLLATE NOCASE NOT NULL,
     password_hash TEXT NOT NULL,
-    role TEXT NOT NULL DEFAULT 'owner' CHECK (role IN ('owner', 'customer')),
+    role TEXT NOT NULL DEFAULT 'owner' CHECK (role IN ('owner', 'customer', 'rider')),
     email TEXT COLLATE NOCASE,
     customer_id INTEGER,
+    display_name TEXT,
+    phone TEXT,
+    is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
     created_at TEXT NOT NULL,
     FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE SET NULL
 );
@@ -239,6 +249,8 @@ CREATE TABLE IF NOT EXISTS customer_addresses (
     address_text TEXT NOT NULL,
     landmark TEXT,
     phone TEXT,
+    lat REAL,
+    lng REAL,
     is_default INTEGER NOT NULL DEFAULT 0 CHECK (is_default IN (0, 1)),
     created_at TEXT NOT NULL,
     FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE CASCADE
@@ -285,6 +297,9 @@ CREATE TABLE IF NOT EXISTS settings (
     platform_fee REAL NOT NULL DEFAULT 5.0 CHECK (platform_fee >= 0),
     delivery_fee REAL NOT NULL DEFAULT 30.0 CHECK (delivery_fee >= 0),
     free_delivery_min REAL NOT NULL DEFAULT 499.0 CHECK (free_delivery_min >= 0),
+    bakery_lat REAL,
+    bakery_lng REAL,
+    bakery_address_label TEXT,
     updated_at TEXT NOT NULL
 );
 
@@ -344,11 +359,21 @@ CREATE TABLE IF NOT EXISTS bills (
     void_reason TEXT,
     order_source TEXT NOT NULL DEFAULT 'in_store' CHECK (order_source IN ('in_store', 'online')),
     fulfillment_type TEXT NOT NULL DEFAULT 'in_store' CHECK (fulfillment_type IN ('in_store', 'pickup', 'delivery')),
-    order_status TEXT NOT NULL DEFAULT 'delivered' CHECK (order_status IN ('new', 'preparing', 'ready', 'delivered', 'cancelled')),
+    order_status TEXT NOT NULL DEFAULT 'delivered' CHECK (order_status IN ('new', 'accepted', 'preparing', 'ready', 'out_for_delivery', 'delivered', 'cancelled')),
     payment_method TEXT NOT NULL DEFAULT 'cash' CHECK (payment_method IN ('cash', 'razorpay', 'cash_on_pickup')),
     payment_status TEXT NOT NULL DEFAULT 'paid' CHECK (payment_status IN ('unpaid', 'paid', 'cash_on_pickup', 'refunded')),
     delivery_address TEXT,
     delivery_phone TEXT,
+    delivery_lat REAL,
+    delivery_lng REAL,
+    rider_id INTEGER,
+    delivery_started_at TEXT,
+    delivered_at TEXT,
+    delivered_anim_seen_at TEXT,
+    tracking_active INTEGER NOT NULL DEFAULT 0 CHECK (tracking_active IN (0, 1)),
+    rider_last_lat REAL,
+    rider_last_lng REAL,
+    rider_last_updated_at TEXT,
     order_notes TEXT,
     razorpay_order_id TEXT,
     razorpay_payment_id TEXT,
@@ -427,6 +452,26 @@ def parse_phone(raw: str | None) -> tuple[str | None, bool]:
     if not (7 <= len(digits) <= 15):
         return None, False
     return digits, True
+
+
+def parse_lat_lng(lat_raw, lng_raw) -> tuple[float | None, float | None, bool]:
+    """Parse an optional latitude/longitude pair. Returns (lat, lng, is_valid)."""
+    lat_s = "" if lat_raw is None else str(lat_raw).strip()
+    lng_s = "" if lng_raw is None else str(lng_raw).strip()
+    if not lat_s and not lng_s:
+        return None, None, True
+    if not lat_s or not lng_s:
+        return None, None, False
+    try:
+        lat_val = float(lat_s)
+        lng_val = float(lng_s)
+    except (TypeError, ValueError):
+        return None, None, False
+    if not (math.isfinite(lat_val) and math.isfinite(lng_val)):
+        return None, None, False
+    if not (-90.0 <= lat_val <= 90.0 and -180.0 <= lng_val <= 180.0):
+        return None, None, False
+    return round(lat_val, 6), round(lng_val, 6), True
 
 
 MONTH_NAMES = (
@@ -778,6 +823,11 @@ OWNER_ONLY_PREFIXES = (
 
 ADDRESS_LABELS = ("Home", "College", "Hostel", "Office", "Other")
 
+RIDER_ONLY_PREFIXES = (
+    "/rider",
+    "/api/rider",
+)
+
 CUSTOMER_ONLY_PREFIXES = (
     "/checkout",
     "/my-orders",
@@ -928,6 +978,11 @@ def is_owner_only_path(target: str) -> bool:
 def is_customer_only_path(target: str) -> bool:
     path = urlsplit(target).path
     return any(path == p or path.startswith(p + "/") for p in CUSTOMER_ONLY_PREFIXES)
+
+
+def is_rider_only_path(target: str) -> bool:
+    path = urlsplit(target).path
+    return any(path == p or path.startswith(p + "/") for p in RIDER_ONLY_PREFIXES)
 
 
 def safe_next_url(target: str | None, fallback: str | None = None) -> str:
@@ -1199,6 +1254,53 @@ def create_app() -> Flask:
             "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_customer_id_unique "
             "ON users(customer_id) WHERE customer_id IS NOT NULL"
         )
+        # Widen users.role CHECK constraint to allow 'rider' on existing DBs
+        users_sql_row = con.execute(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='users'"
+        ).fetchone()
+        if users_sql_row and "'rider'" not in (users_sql_row[0] or ""):
+            u_cols = [r[1] for r in con.execute("PRAGMA table_info(users)").fetchall()]
+            con.commit()
+            con.execute("PRAGMA foreign_keys = OFF")
+            try:
+                con.execute(
+                    """CREATE TABLE users_new (
+                           id INTEGER PRIMARY KEY AUTOINCREMENT,
+                           username TEXT UNIQUE COLLATE NOCASE NOT NULL,
+                           password_hash TEXT NOT NULL,
+                           role TEXT NOT NULL DEFAULT 'owner' CHECK (role IN ('owner', 'customer', 'rider')),
+                           email TEXT COLLATE NOCASE,
+                           customer_id INTEGER,
+                           display_name TEXT,
+                           phone TEXT,
+                           is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
+                           created_at TEXT NOT NULL,
+                           FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE SET NULL
+                       )"""
+                )
+                common = [c for c in ("id", "username", "password_hash", "role", "email", "customer_id", "display_name", "phone", "is_active", "created_at") if c in u_cols]
+                col_list = ", ".join(common)
+                con.execute(f"INSERT INTO users_new ({col_list}) SELECT {col_list} FROM users")
+                con.execute("DROP TABLE users")
+                con.execute("ALTER TABLE users_new RENAME TO users")
+                con.execute(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_unique "
+                    "ON users(email) WHERE email IS NOT NULL AND email <> ''"
+                )
+                con.execute(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_customer_id_unique "
+                    "ON users(customer_id) WHERE customer_id IS NOT NULL"
+                )
+                con.commit()
+            finally:
+                con.execute("PRAGMA foreign_keys = ON")
+        user_cols = {r[1] for r in con.execute("PRAGMA table_info(users)").fetchall()}
+        if "display_name" not in user_cols:
+            con.execute("ALTER TABLE users ADD COLUMN display_name TEXT")
+        if "phone" not in user_cols:
+            con.execute("ALTER TABLE users ADD COLUMN phone TEXT")
+        if "is_active" not in user_cols:
+            con.execute("ALTER TABLE users ADD COLUMN is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1))")
 
         cust_cols = {r[1] for r in con.execute("PRAGMA table_info(customers)").fetchall()}
         if "email" not in cust_cols:
@@ -1339,12 +1441,83 @@ def create_app() -> Flask:
                 "ALTER TABLE bills ADD COLUMN delivery_fee REAL NOT NULL DEFAULT 0 "
                 "CHECK (delivery_fee >= 0)"
             )
+        # Widen bills.order_status CHECK constraint to allow 'accepted' and 'out_for_delivery' on existing DBs
+        bills_sql_row = con.execute(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='bills'"
+        ).fetchone()
+        if bills_sql_row and "'out_for_delivery'" not in (bills_sql_row[0] or ""):
+            b_old_sql = bills_sql_row[0]
+            b_new_sql = re.sub(
+                r"CHECK\s*\(\s*order_status\s+IN\s*\([^)]+\)\s*\)",
+                "CHECK (order_status IN ('new', 'accepted', 'preparing', 'ready', 'out_for_delivery', 'delivered', 'cancelled'))",
+                b_old_sql,
+                count=1,
+                flags=re.IGNORECASE,
+            )
+            if b_new_sql != b_old_sql:
+                b_new_sql = re.sub(
+                    r"CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?['\"]?bills['\"]?",
+                    "CREATE TABLE bills_new",
+                    b_new_sql,
+                    count=1,
+                    flags=re.IGNORECASE,
+                )
+                b_cols_list = [r[1] for r in con.execute("PRAGMA table_info(bills)").fetchall()]
+                b_csv = ", ".join(b_cols_list)
+                con.commit()
+                con.execute("PRAGMA foreign_keys = OFF")
+                try:
+                    con.execute(b_new_sql)
+                    con.execute(f"INSERT INTO bills_new ({b_csv}) SELECT {b_csv} FROM bills")
+                    con.execute("DROP TABLE bills")
+                    con.execute("ALTER TABLE bills_new RENAME TO bills")
+                    con.execute("CREATE INDEX IF NOT EXISTS idx_bills_day ON bills(day)")
+                    con.execute("CREATE INDEX IF NOT EXISTS idx_bills_customer_id ON bills(customer_id)")
+                    con.execute(
+                        "CREATE INDEX IF NOT EXISTS idx_bills_order_source_status "
+                        "ON bills(order_source, order_status)"
+                    )
+                    con.commit()
+                finally:
+                    con.execute("PRAGMA foreign_keys = ON")
+        bill_cols = {r[1] for r in con.execute("PRAGMA table_info(bills)").fetchall()}
+        for col_name, col_def in (
+            ("delivery_lat", "REAL"),
+            ("delivery_lng", "REAL"),
+            ("rider_id", "INTEGER"),
+            ("delivery_started_at", "TEXT"),
+            ("delivered_at", "TEXT"),
+            ("delivered_anim_seen_at", "TEXT"),
+            ("tracking_active", "INTEGER NOT NULL DEFAULT 0 CHECK (tracking_active IN (0, 1))"),
+            ("rider_last_lat", "REAL"),
+            ("rider_last_lng", "REAL"),
+            ("rider_last_updated_at", "TEXT"),
+        ):
+            if col_name not in bill_cols:
+                con.execute(f"ALTER TABLE bills ADD COLUMN {col_name} {col_def}")
+        addr_cols = {r[1] for r in con.execute("PRAGMA table_info(customer_addresses)").fetchall()}
+        if addr_cols:
+            if "lat" not in addr_cols:
+                con.execute("ALTER TABLE customer_addresses ADD COLUMN lat REAL")
+            if "lng" not in addr_cols:
+                con.execute("ALTER TABLE customer_addresses ADD COLUMN lng REAL")
+        set_cols = {r[1] for r in con.execute("PRAGMA table_info(settings)").fetchall()}
+        if set_cols:
+            if "bakery_lat" not in set_cols:
+                con.execute("ALTER TABLE settings ADD COLUMN bakery_lat REAL")
+            if "bakery_lng" not in set_cols:
+                con.execute("ALTER TABLE settings ADD COLUMN bakery_lng REAL")
+            if "bakery_address_label" not in set_cols:
+                con.execute("ALTER TABLE settings ADD COLUMN bakery_address_label TEXT")
         con.execute(
             "CREATE INDEX IF NOT EXISTS idx_bills_customer_id ON bills(customer_id)"
         )
         con.execute(
             "CREATE INDEX IF NOT EXISTS idx_bills_order_source_status "
             "ON bills(order_source, order_status)"
+        )
+        con.execute(
+            "CREATE INDEX IF NOT EXISTS idx_bills_rider_status ON bills(rider_id, order_status)"
         )
 
         bi_cols = {r[1] for r in con.execute("PRAGMA table_info(bill_items)").fetchall()}
@@ -1662,10 +1835,10 @@ def create_app() -> Flask:
                 g.session_expired = True
                 return None
         row = con.execute(
-            "SELECT id, username, role, email, customer_id FROM users WHERE id=?",
+            "SELECT id, username, role, email, customer_id, display_name, phone, is_active FROM users WHERE id=?",
             (user_id,),
         ).fetchone()
-        if row is None:
+        if row is None or (row["role"] == "rider" and not row["is_active"]):
             clear_auth_session()
             g.session_expired = True
             return None
@@ -2101,12 +2274,16 @@ def create_app() -> Flask:
         """Return (destination_url, redirected_away_from_disallowed_role_path)."""
         clean = safe_next_url(raw_next, fallback="")
         if user_row["role"] == "owner":
-            if clean and not is_customer_only_path(clean):
+            if clean and not is_customer_only_path(clean) and not is_rider_only_path(clean):
                 return clean, False
-            return url_for("billing"), bool(clean and is_customer_only_path(clean))
-        if clean and not is_owner_only_path(clean):
+            return url_for("billing"), bool(clean and (is_customer_only_path(clean) or is_rider_only_path(clean)))
+        if user_row["role"] == "rider":
+            if clean and is_rider_only_path(clean):
+                return clean, False
+            return url_for("rider_dashboard"), bool(clean and (is_owner_only_path(clean) or is_customer_only_path(clean)))
+        if clean and not is_owner_only_path(clean) and not is_rider_only_path(clean):
             return clean, False
-        return url_for("shop"), bool(clean and is_owner_only_path(clean))
+        return url_for("shop"), bool(clean and (is_owner_only_path(clean) or is_rider_only_path(clean)))
 
     def redirect_to_login(next_path: str):
         if getattr(g, "session_expired", False):
@@ -2218,6 +2395,8 @@ def create_app() -> Flask:
         new_online_count = 0
         pending_bulk_count = 0
         unread_notif_count = 0
+        nav_default_address = None
+        nav_customer_card = None
         if role == "owner":
             try:
                 con = get_db()
@@ -2240,15 +2419,34 @@ def create_app() -> Flask:
         elif role == "customer" and user_row and user_row["customer_id"]:
             try:
                 con = get_db()
+                cid_nav = user_row["customer_id"]
                 unread_notif_count = int(
                     con.execute(
                         "SELECT COUNT(*) FROM customer_notifications "
                         "WHERE customer_id = ? AND is_read = 0",
-                        (user_row["customer_id"],),
+                        (cid_nav,),
                     ).fetchone()[0]
                 )
+                addr_row = con.execute(
+                    "SELECT label, address_text FROM customer_addresses "
+                    "WHERE customer_id = ? ORDER BY is_default DESC, id DESC LIMIT 1",
+                    (cid_nav,),
+                ).fetchone()
+                if addr_row:
+                    nav_default_address = dict(addr_row)
+                csum_nav = get_customer_summary(con, cid_nav, get_settings(con))
+                if csum_nav:
+                    nav_customer_card = {
+                        "name": csum_nav["name"],
+                        "phone": csum_nav.get("phone") or "",
+                        "email": user_row["email"] or "",
+                        "badge_label": csum_nav["badge_label"],
+                        "badge_class": csum_nav["badge_class"],
+                    }
             except sqlite3.Error:
                 unread_notif_count = 0
+                nav_default_address = None
+                nav_customer_card = None
         return {
             "csrf_token": get_csrf_token(),
             "current_user": user_row["username"] if user_row else None,
@@ -2257,11 +2455,18 @@ def create_app() -> Flask:
             "current_customer_id": user_row["customer_id"] if user_row else None,
             "is_owner": role == "owner",
             "is_customer": role == "customer",
-            "cart_count": cart_item_count() if role != "owner" else 0,
+            "is_rider": role == "rider",
+            "current_display_name": (user_row["display_name"] or user_row["username"]) if user_row else None,
+            "cart_count": cart_item_count() if role not in ("owner", "rider") else 0,
             "new_online_order_count": new_online_count,
             "pending_bulk_count": pending_bulk_count,
             "unread_notif_count": unread_notif_count,
+            "nav_default_address": nav_default_address,
+            "nav_customer_card": nav_customer_card,
+            "nav_search_q": request.args.get("q", "").strip()[:80] if request.endpoint == "shop" else "",
             "order_status_labels": ORDER_STATUS_LABELS,
+            "delivery_timeline_steps": DELIVERY_TIMELINE_STEPS,
+            "pickup_timeline_steps": PICKUP_TIMELINE_STEPS,
             "fulfillment_labels": FULFILLMENT_LABELS,
             "payment_status_labels": PAYMENT_STATUS_LABELS,
             "menu_groups": MENU_GROUPS,
@@ -2290,15 +2495,31 @@ def create_app() -> Flask:
         nonce = getattr(g, "csp_nonce", "")
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("X-Frame-Options", "DENY")
-        response.headers.setdefault("Referrer-Policy", "same-origin")
-        if getattr(g, "allow_razorpay_csp", False):
+        response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+        allow_rzp = getattr(g, "allow_razorpay_csp", False)
+        allow_map = getattr(g, "allow_map_csp", False)
+        if allow_rzp or allow_map:
+            script_src = f"script-src 'self' 'nonce-{nonce}'" + (" https://checkout.razorpay.com" if allow_rzp else "")
+            img_parts = ["'self'", "data:"]
+            if allow_rzp:
+                img_parts.append("https://*.razorpay.com")
+            if allow_map:
+                img_parts.extend(["https://tile.openstreetmap.org", "https://*.tile.openstreetmap.org"])
+            connect_parts = ["'self'"]
+            if allow_rzp:
+                connect_parts.extend(["https://api.razorpay.com", "https://lumberjack.razorpay.com"])
+            frame_part = (
+                "frame-src https://api.razorpay.com https://checkout.razorpay.com; "
+                if allow_rzp
+                else ""
+            )
             csp = (
                 f"default-src 'self'; "
-                f"script-src 'self' 'nonce-{nonce}' https://checkout.razorpay.com; "
+                f"{script_src}; "
                 "style-src 'self' 'unsafe-inline'; "
-                "img-src 'self' data: https://*.razorpay.com; "
-                "frame-src https://api.razorpay.com https://checkout.razorpay.com; "
-                "connect-src 'self' https://api.razorpay.com https://lumberjack.razorpay.com; "
+                f"img-src {' '.join(img_parts)}; "
+                f"{frame_part}"
+                f"connect-src {' '.join(connect_parts)}; "
                 "object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
             )
         else:
@@ -2339,12 +2560,40 @@ def create_app() -> Flask:
                 return redirect_to_login(request.full_path.rstrip("?"))
             if user["role"] != "owner":
                 if request.method in ("GET", "HEAD"):
+                    if user["role"] == "rider":
+                        flash(
+                            "That page is only for the bakery owner. We've brought you back to your delivery dashboard.",
+                            "info",
+                        )
+                        return redirect(url_for("rider_dashboard"))
                     flash(
                         "That page is only for the bakery owner. We've brought you back to the shop.",
                         "info",
                     )
                     return redirect(url_for("shop"))
-                abort(403, description="Owner access required. Customers cannot perform this action.")
+                abort(403, description="Owner access required.")
+            g.user = user
+            return view(*args, **kwargs)
+
+        return wrapped
+
+    def rider_required(view):
+        @wraps(view)
+        def wrapped(*args, **kwargs):
+            con = get_db()
+            user = get_current_user_row(con)
+            if user is None:
+                if request.is_json or request.path.startswith("/api/"):
+                    return jsonify({"ok": False, "error": "Your session expired. Please sign in again."}), 401
+                return redirect_to_login(request.full_path.rstrip("?"))
+            if user["role"] != "rider":
+                if request.is_json or request.path.startswith("/api/"):
+                    return jsonify({"ok": False, "error": "Delivery rider access required."}), 403
+                if request.method in ("GET", "HEAD"):
+                    dest = url_for("billing") if user["role"] == "owner" else url_for("shop")
+                    flash("That page is only for delivery riders.", "info")
+                    return redirect(dest)
+                abort(403, description="Delivery rider access required.")
             g.user = user
             return view(*args, **kwargs)
 
@@ -2361,6 +2610,12 @@ def create_app() -> Flask:
                 return redirect_to_login(request.full_path.rstrip("?"))
             if user["role"] != "customer" or not user["customer_id"]:
                 if request.method in ("GET", "HEAD"):
+                    if user["role"] == "rider":
+                        flash(
+                            "That page is for customer accounts. We've brought you back to your delivery dashboard.",
+                            "info",
+                        )
+                        return redirect(url_for("rider_dashboard"))
                     flash(
                         "That page is for customer accounts. We've brought you back to the owner panel.",
                         "info",
@@ -2745,17 +3000,24 @@ def create_app() -> Flask:
         owner_exists = has_owner(con)
         existing = get_current_user_row(con)
         if existing:
-            return redirect(url_for("billing") if existing["role"] == "owner" else url_for("shop"))
+            if existing["role"] == "owner":
+                return redirect(url_for("billing"))
+            if existing["role"] == "rider":
+                return redirect(url_for("rider_dashboard"))
+            return redirect(url_for("shop"))
 
         settings = get_settings(con)
         raw_next = request.values.get("next", "")
         next_url = safe_next_url(raw_next, fallback="")
         active_card = request.values.get("card", default_card).strip().lower()
-        if active_card not in ("owner", "customer"):
+        if active_card not in ("owner", "customer", "rider"):
             active_card = default_card
-        # Auto-focus Customer card when redirected from a customer-only page like /checkout
-        if request.method == "GET" and next_url and is_customer_only_path(next_url):
-            active_card = "customer"
+        # Auto-focus matching card when redirected from a role-specific page
+        if request.method == "GET" and next_url:
+            if is_customer_only_path(next_url):
+                active_card = "customer"
+            elif is_rider_only_path(next_url):
+                active_card = "rider"
 
         owner_username = ""
         customer_email = ""
@@ -2790,16 +3052,31 @@ def create_app() -> Flask:
 
             # Look up across ALL accounts — role comes strictly from DB, NEVER from the submitted card!
             user = con.execute(
-                "SELECT id, username, password_hash, role, email, customer_id "
+                "SELECT id, username, password_hash, role, email, customer_id, display_name, is_active "
                 "FROM users WHERE username=? OR email=?",
                 (identifier, identifier.lower()),
             ).fetchone()
             if user and check_password_hash(user["password_hash"], password):
+                if user["role"] == "rider" and not user["is_active"]:
+                    flash("This delivery rider account is currently deactivated. Please contact the bakery owner.", "error")
+                    return render_template(
+                        "login.html",
+                        next_url=next_url,
+                        owner_username=owner_username,
+                        customer_email=customer_email,
+                        active_card=active_card,
+                        settings=settings,
+                        owner_exists=owner_exists,
+                    ), 403
                 application.config["LOGIN_ATTEMPTS"].pop(key, None)
                 set_user_session(user)
                 dest, was_blocked_next = resolve_post_login_url(user, raw_next)
                 if user["role"] == "owner":
                     flash(f"Welcome back, {user['username']}.", "success")
+                elif user["role"] == "rider":
+                    flash(f"Welcome, {user['display_name'] or user['username']}! Ready for deliveries.", "success")
+                    if was_blocked_next:
+                        flash("That page isn't available for delivery riders. Showing your assigned deliveries.", "info")
                 else:
                     csum = (
                         get_customer_summary(con, user["customer_id"], settings)
@@ -3729,6 +4006,9 @@ def create_app() -> Flask:
             payment_method = request.form.get("payment_method", "cash_on_pickup").strip().lower()
             phone_raw = request.form.get("delivery_phone", "").strip()
             address = request.form.get("delivery_address", "").strip()[:400]
+            deliv_lat, deliv_lng, deliv_coords_ok = parse_lat_lng(
+                request.form.get("delivery_lat"), request.form.get("delivery_lng")
+            )
             notes = request.form.get("order_notes", "").strip()[:300]
             is_preorder = request.form.get("is_preorder", "0") == "1"
             scheduled_raw = request.form.get("scheduled_for", "").strip()
@@ -3919,11 +4199,11 @@ def create_app() -> Flask:
                                    idempotency_key, status,
                                    order_source, fulfillment_type, order_status,
                                    payment_method, payment_status,
-                                   delivery_address, delivery_phone, order_notes,
+                                   delivery_address, delivery_phone, delivery_lat, delivery_lng, order_notes,
                                    offer_saving, applied_offers_json,
                                    is_preorder, scheduled_for,
                                    platform_fee, delivery_fee, stock_deducted, created_at
-                               ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                               ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                             (
                                 today_iso,
                                 cid,
@@ -3945,6 +4225,8 @@ def create_app() -> Flask:
                                 pay_status,
                                 address if fulfillment == "delivery" else None,
                                 phone_val or cust.get("phone"),
+                                deliv_lat if (fulfillment == "delivery" and deliv_coords_ok) else None,
+                                deliv_lng if (fulfillment == "delivery" and deliv_coords_ok) else None,
                                 notes or None,
                                 float(calc["offer_saving"]),
                                 applied_json,
@@ -4003,6 +4285,8 @@ def create_app() -> Flask:
 
                 session.pop("cart", None)
                 session.pop("combo_cart", None)
+                # One-time animation flag set ONLY after SQLite transaction commits cleanly
+                session["order_placed_anim_bill_id"] = bill_id
                 if payment_method == "cash_on_pickup":
                     flash(f"Order #{bill_id} placed! Please pay cash on pickup.", "success")
                 else:
@@ -4015,7 +4299,7 @@ def create_app() -> Flask:
         saved_addresses = [
             dict(r)
             for r in con.execute(
-                "SELECT id, label, address_text, landmark, phone, is_default "
+                "SELECT id, label, address_text, landmark, phone, lat, lng, is_default "
                 "FROM customer_addresses WHERE customer_id=? "
                 "ORDER BY is_default DESC, id DESC",
                 (cid,),
@@ -4140,21 +4424,25 @@ def create_app() -> Flask:
         con = get_db()
         cid = g.user["customer_id"]
         bill = con.execute(
-            """SELECT id, day, customer_id, customer_name, subtotal,
-                      discount_type, discount_value, discount_amount,
-                      taxable_amount, tax_percent, tax_amount, total,
-                      status, void_reason, order_source, fulfillment_type,
-                      order_status, payment_method, payment_status,
-                      delivery_address, delivery_phone, order_notes,
-                      razorpay_payment_id, paid_at, offer_saving,
-                      is_bulk_request, approval_status, preferred_date,
-                      rejection_reason,
-                      is_preorder, scheduled_for,
-                      refund_due_amount, refund_status, cancelled_by, refund_completed_at,
-                      platform_fee, delivery_fee,
-                      created_at
-               FROM bills
-               WHERE id = ? AND customer_id = ?""",
+            """SELECT b.id, b.day, b.customer_id, b.customer_name, b.subtotal,
+                      b.discount_type, b.discount_value, b.discount_amount,
+                      b.taxable_amount, b.tax_percent, b.tax_amount, b.total,
+                      b.status, b.void_reason, b.order_source, b.fulfillment_type,
+                      b.order_status, b.payment_method, b.payment_status,
+                      b.delivery_address, b.delivery_phone, b.delivery_lat, b.delivery_lng,
+                      b.rider_id, b.delivery_started_at, b.delivered_at,
+                      b.delivered_anim_seen_at, b.tracking_active,
+                      b.rider_last_lat, b.rider_last_lng, b.rider_last_updated_at,
+                      b.order_notes, b.razorpay_payment_id, b.paid_at, b.offer_saving,
+                      b.is_bulk_request, b.approval_status, b.preferred_date,
+                      b.rejection_reason, b.is_preorder, b.scheduled_for,
+                      b.refund_due_amount, b.refund_status, b.cancelled_by, b.refund_completed_at,
+                      b.platform_fee, b.delivery_fee, b.created_at,
+                      COALESCE(u.display_name, u.username) AS rider_name,
+                      u.phone AS rider_phone
+               FROM bills b
+               LEFT JOIN users u ON u.id = b.rider_id
+               WHERE b.id = ? AND b.customer_id = ?""",
             (bill_id, cid),
         ).fetchone()
         if bill is None:
@@ -4168,6 +4456,7 @@ def create_app() -> Flask:
                ORDER BY id ASC""",
             (bill_id,),
         ).fetchall()
+        settings = get_settings(con)
         rzp_cfg = payments.get_razorpay_config()
         can_pay_razorpay = (
             bill["status"] == "active"
@@ -4178,6 +4467,44 @@ def create_app() -> Flask:
         )
         if can_pay_razorpay and rzp_cfg["configured"]:
             g.allow_razorpay_csp = True
+        show_tracking_map = (
+            bill["order_source"] == "online"
+            and bill["fulfillment_type"] == "delivery"
+            and bill["status"] == "active"
+            and bill["order_status"] != "cancelled"
+            and (
+                (settings.get("bakery_lat") is not None and settings.get("bakery_lng") is not None)
+                or (bill["delivery_lat"] is not None and bill["delivery_lng"] is not None)
+                or (bill["rider_last_lat"] is not None and bill["rider_last_lng"] is not None)
+            )
+        )
+        if show_tracking_map:
+            g.allow_map_csp = True
+
+        # One-time "Order placed" animation (cleared immediately from session)
+        placed_anim_bid = session.get("order_placed_anim_bill_id")
+        show_placed_anim = False
+        if placed_anim_bid is not None and int(placed_anim_bid) == int(bill_id):
+            session.pop("order_placed_anim_bill_id", None)
+            show_placed_anim = bill["status"] == "active"
+
+        # One-time "Order delivered" celebration (persisted on bill so it plays once ever)
+        show_delivered_anim = False
+        if (
+            bill["order_source"] == "online"
+            and bill["status"] == "active"
+            and bill["order_status"] == "delivered"
+            and not bill["delivered_anim_seen_at"]
+        ):
+            now_iso = datetime.now().isoformat(timespec="seconds")
+            with transaction(con):
+                upd = con.execute(
+                    "UPDATE bills SET delivered_anim_seen_at=? "
+                    "WHERE id=? AND customer_id=? AND delivered_anim_seen_at IS NULL",
+                    (now_iso, bill_id, cid),
+                )
+            show_delivered_anim = upd.rowcount == 1
+
         can_cancel_order = (
             bill["order_source"] == "online"
             and bill["status"] == "active"
@@ -4188,6 +4515,7 @@ def create_app() -> Flask:
             (bill_id, cid),
         ).fetchone()
         can_rate = bill["status"] == "active" and bill["order_status"] == "delivered"
+        tracking_steps = DELIVERY_TIMELINE_STEPS if bill["fulfillment_type"] == "delivery" else PICKUP_TIMELINE_STEPS
         return render_template(
             "my_order_detail.html",
             bill=bill,
@@ -4200,6 +4528,16 @@ def create_app() -> Flask:
             razorpay_ready=rzp_cfg["configured"],
             razorpay_error=rzp_cfg["error"],
             customer_email=g.user["email"] or "",
+            tracking_steps=tracking_steps,
+            show_tracking_map=show_tracking_map,
+            bakery_location={
+                "lat": settings.get("bakery_lat"),
+                "lng": settings.get("bakery_lng"),
+                "label": settings.get("bakery_address_label") or application.config["BAKERY_NAME"],
+            },
+            show_placed_anim=show_placed_anim,
+            show_delivered_anim=show_delivered_anim,
+            animations_enabled=bool(settings.get("animations_enabled", 1)),
         )
 
     @application.post("/my-orders/<int:bill_id>/reorder")
@@ -4339,7 +4677,7 @@ def create_app() -> Flask:
                    SET status='voided', order_status='cancelled',
                        voided_at=?, void_reason=?, cancelled_by='customer',
                        refund_due_amount=?, refund_status=?,
-                       stock_deducted=0
+                       tracking_active=0, stock_deducted=0
                    WHERE id=? AND customer_id=? AND status='active' AND order_status='new'""",
                 (
                     now_iso,
@@ -4638,6 +4976,8 @@ def create_app() -> Flask:
     @customer_required
     def customer_addresses():
         con = get_db()
+        settings = get_settings(con)
+        g.allow_map_csp = True
         cid = g.user["customer_id"]
         cust = con.execute("SELECT name, phone FROM customers WHERE id=?", (cid,)).fetchone()
         if request.method == "POST":
@@ -4645,6 +4985,9 @@ def create_app() -> Flask:
             address_text = request.form.get("address_text", "").strip()[:400]
             landmark = request.form.get("landmark", "").strip()[:120]
             phone_raw = request.form.get("phone", "").strip()
+            lat_val, lng_val, coords_ok = parse_lat_lng(
+                request.form.get("lat"), request.form.get("lng")
+            )
             make_default = request.form.get("is_default") == "1"
             phone_val, phone_ok = parse_phone(phone_raw)
             if label not in ADDRESS_LABELS:
@@ -4653,6 +4996,8 @@ def create_app() -> Flask:
                 flash("Please enter the full address (at least 8 characters).", "error")
             elif phone_raw and not phone_ok:
                 flash("Please enter a valid phone number (7–15 digits).", "error")
+            elif not coords_ok:
+                flash("Enter both valid latitude and longitude (or leave both blank).", "error")
             else:
                 now_iso = datetime.now().isoformat(timespec="seconds")
                 with transaction(con):
@@ -4664,9 +5009,9 @@ def create_app() -> Flask:
                         con.execute("UPDATE customer_addresses SET is_default=0 WHERE customer_id=?", (cid,))
                     con.execute(
                         """INSERT INTO customer_addresses(
-                               customer_id, label, address_text, landmark, phone, is_default, created_at
-                           ) VALUES(?,?,?,?,?,?,?)""",
-                        (cid, label, address_text, landmark or None, phone_val, is_def, now_iso),
+                               customer_id, label, address_text, landmark, phone, lat, lng, is_default, created_at
+                           ) VALUES(?,?,?,?,?,?,?,?,?)""",
+                        (cid, label, address_text, landmark or None, phone_val, lat_val, lng_val, is_def, now_iso),
                     )
                 flash(f"Saved '{label}' address.", "success")
                 return redirect(url_for("customer_addresses"))
@@ -4682,12 +5027,16 @@ def create_app() -> Flask:
             addresses=addresses,
             address_labels=ADDRESS_LABELS,
             default_phone=(cust["phone"] if cust and cust["phone"] else ""),
+            default_map_lat=settings.get("bakery_lat") if settings.get("bakery_lat") is not None else 16.9891,
+            default_map_lng=settings.get("bakery_lng") if settings.get("bakery_lng") is not None else 82.2475,
         )
 
     @application.route("/customer/addresses/<int:addr_id>/edit", methods=["GET", "POST"])
     @customer_required
     def edit_customer_address(addr_id: int):
         con = get_db()
+        settings = get_settings(con)
+        g.allow_map_csp = True
         cid = g.user["customer_id"]
         addr = con.execute(
             "SELECT * FROM customer_addresses WHERE id=? AND customer_id=?", (addr_id, cid)
@@ -4699,6 +5048,9 @@ def create_app() -> Flask:
             address_text = request.form.get("address_text", "").strip()[:400]
             landmark = request.form.get("landmark", "").strip()[:120]
             phone_raw = request.form.get("phone", "").strip()
+            lat_val, lng_val, coords_ok = parse_lat_lng(
+                request.form.get("lat"), request.form.get("lng")
+            )
             make_default = request.form.get("is_default") == "1"
             phone_val, phone_ok = parse_phone(phone_raw)
             if label not in ADDRESS_LABELS:
@@ -4707,16 +5059,18 @@ def create_app() -> Flask:
                 flash("Please enter the full address (at least 8 characters).", "error")
             elif phone_raw and not phone_ok:
                 flash("Please enter a valid phone number (7–15 digits).", "error")
+            elif not coords_ok:
+                flash("Enter both valid latitude and longitude (or leave both blank).", "error")
             else:
                 with transaction(con):
                     if make_default:
                         con.execute("UPDATE customer_addresses SET is_default=0 WHERE customer_id=?", (cid,))
                     con.execute(
                         """UPDATE customer_addresses
-                           SET label=?, address_text=?, landmark=?, phone=?,
+                           SET label=?, address_text=?, landmark=?, phone=?, lat=?, lng=?,
                                is_default=CASE WHEN ?=1 THEN 1 ELSE is_default END
                            WHERE id=? AND customer_id=?""",
-                        (label, address_text, landmark or None, phone_val, 1 if make_default else 0, addr_id, cid),
+                        (label, address_text, landmark or None, phone_val, lat_val, lng_val, 1 if make_default else 0, addr_id, cid),
                     )
                 flash(f"Updated '{label}' address.", "success")
                 return redirect(url_for("customer_addresses"))
@@ -4724,6 +5078,8 @@ def create_app() -> Flask:
             "customer_address_edit.html",
             addr=dict(addr),
             address_labels=ADDRESS_LABELS,
+            default_map_lat=settings.get("bakery_lat") if settings.get("bakery_lat") is not None else 16.9891,
+            default_map_lng=settings.get("bakery_lng") if settings.get("bakery_lng") is not None else 82.2475,
         )
 
     @application.post("/customer/addresses/<int:addr_id>/default")
@@ -5493,7 +5849,7 @@ def create_app() -> Flask:
         bulk_min = int(settings["bulk_min_items"])
 
         status_filter = request.args.get("status", "all").strip().lower()
-        if status_filter not in ("all", "new", "preparing", "ready", "delivered", "cancelled"):
+        if status_filter not in ("all", "new", "accepted", "preparing", "ready", "out_for_delivery", "delivered", "cancelled"):
             status_filter = "all"
         fulfill_filter = request.args.get("fulfillment", "all").strip().lower()
         if fulfill_filter not in ("all", "pickup", "delivery"):
@@ -5519,7 +5875,7 @@ def create_app() -> Flask:
             "SELECT order_status, COUNT(*) AS cnt FROM bills "
             "WHERE order_source = 'online' GROUP BY order_status"
         ).fetchall()
-        status_counts = {k: 0 for k in ("new", "preparing", "ready", "delivered", "cancelled")}
+        status_counts = {k: 0 for k in ("new", "accepted", "preparing", "ready", "out_for_delivery", "delivered", "cancelled")}
         for cr in count_rows:
             if cr["order_status"] in status_counts:
                 status_counts[cr["order_status"]] = int(cr["cnt"])
@@ -5545,29 +5901,48 @@ def create_app() -> Flask:
         where_sql = " AND ".join(where)
         rows = con.execute(
             f"""SELECT b.*, c.phone AS customer_phone, c.email AS customer_email,
+                       COALESCE(r.display_name, r.username) AS rider_name,
                        COALESCE(SUM(bi.qty), 0) AS item_count
                 FROM bills b
                 LEFT JOIN customers c ON c.id = b.customer_id
+                LEFT JOIN users r ON r.id = b.rider_id
                 LEFT JOIN bill_items bi ON bi.bill_id = b.id
                 WHERE {where_sql}
                 GROUP BY b.id
                 ORDER BY
                     CASE b.order_status
                         WHEN 'new' THEN 1
-                        WHEN 'preparing' THEN 2
-                        WHEN 'ready' THEN 3
-                        WHEN 'delivered' THEN 4
-                        ELSE 5
+                        WHEN 'accepted' THEN 2
+                        WHEN 'preparing' THEN 3
+                        WHEN 'ready' THEN 4
+                        WHEN 'out_for_delivery' THEN 5
+                        WHEN 'delivered' THEN 6
+                        ELSE 7
                     END ASC,
                     b.id DESC
                 LIMIT 200""",
             params,
         ).fetchall()
 
+        riders = [
+            dict(rr)
+            for rr in con.execute(
+                "SELECT id, username, COALESCE(display_name, username) AS display_name, phone "
+                "FROM users WHERE role='rider' AND is_active=1 ORDER BY display_name ASC"
+            ).fetchall()
+        ]
         orders = []
+        has_any_delivery_coords = False
         for r in rows:
             d = dict(r)
-            d["allowed_next"] = ORDER_STATUS_TRANSITIONS.get(d["order_status"], ())
+            if d.get("fulfillment_type") == "pickup":
+                d["allowed_next"] = tuple(
+                    s for s in ORDER_STATUS_TRANSITIONS.get(d["order_status"], ()) if s != "out_for_delivery"
+                )
+            else:
+                d["allowed_next"] = ORDER_STATUS_TRANSITIONS.get(d["order_status"], ())
+            if d.get("delivery_lat") is not None or d.get("rider_last_lat") is not None:
+                has_any_delivery_coords = True
             d["is_bulk"] = int(d["item_count"]) >= bulk_min
             row_items = con.execute(
                 "SELECT product_name, qty, line_subtotal FROM bill_items WHERE bill_id=? ORDER BY id ASC",
@@ -5578,9 +5953,13 @@ def create_app() -> Flask:
             )
             orders.append(d)
 
+        if has_any_delivery_coords or (settings.get("bakery_lat") is not None and settings.get("bakery_lng") is not None):
+            g.allow_map_csp = True
+
         return render_template(
             "admin_orders.html",
             orders=orders,
+            riders=riders,
             status_counts=status_counts,
             status_filter=status_filter,
             fulfill_filter=fulfill_filter,
@@ -5589,7 +5968,52 @@ def create_app() -> Flask:
             to_day=to_day,
             bulk_min_items=bulk_min,
             transitions=ORDER_STATUS_TRANSITIONS,
+            bakery_location={
+                "lat": settings.get("bakery_lat"),
+                "lng": settings.get("bakery_lng"),
+                "label": settings.get("bakery_address_label") or application.config["BAKERY_NAME"],
+            },
         )
+
+    @application.post("/admin/orders/<int:bill_id>/assign-rider")
+    @owner_required
+    def assign_order_rider(bill_id: int):
+        con = get_db()
+        return_to = safe_next_url(request.form.get("next"), url_for("admin_orders"))
+        raw_rider = request.form.get("rider_id", "").strip()
+        with transaction(con):
+            bill = con.execute(
+                "SELECT id, order_source, fulfillment_type, status, order_status FROM bills WHERE id=?",
+                (bill_id,),
+            ).fetchone()
+            if bill is None:
+                abort(404, description="Order not found.")
+            if bill["order_source"] != "online" or bill["fulfillment_type"] != "delivery":
+                flash("Only online delivery orders can be assigned to a rider.", "error")
+                return redirect(return_to)
+            if bill["status"] != "active" or bill["order_status"] in ("delivered", "cancelled"):
+                flash("Cannot change rider on a completed or cancelled order.", "error")
+                return redirect(return_to)
+            if not raw_rider:
+                con.execute("UPDATE bills SET rider_id=NULL, tracking_active=0 WHERE id=?", (bill_id,))
+                flash(f"Rider unassigned from Order #{bill_id}.", "info")
+                return redirect(return_to)
+            try:
+                rider_id = int(raw_rider)
+            except ValueError:
+                flash("Invalid rider selected.", "error")
+                return redirect(return_to)
+            rider = con.execute(
+                "SELECT id, COALESCE(display_name, username) AS display_name FROM users "
+                "WHERE id=? AND role='rider' AND is_active=1",
+                (rider_id,),
+            ).fetchone()
+            if rider is None:
+                flash("Selected delivery rider was not found or is inactive.", "error")
+                return redirect(return_to)
+            con.execute("UPDATE bills SET rider_id=? WHERE id=?", (rider_id, bill_id))
+            flash(f"Assigned {rider['display_name']} to Order #{bill_id}.", "success")
+        return redirect(return_to)
 
     @application.post("/admin/orders/<int:bill_id>/status")
     @owner_required
@@ -5643,7 +6067,8 @@ def create_app() -> Flask:
                     """UPDATE bills
                        SET status='voided', order_status='cancelled',
                            voided_at=?, void_reason=?, cancelled_by='owner',
-                           refund_due_amount=?, refund_status=?, stock_deducted=0
+                           refund_due_amount=?, refund_status=?,
+                           tracking_active=0, stock_deducted=0
                        WHERE id=? AND status='active' AND order_status != 'cancelled'""",
                     (now_iso, reason or "Cancelled by owner", refund_due, refund_st, bill_id),
                 )
@@ -5669,11 +6094,25 @@ def create_app() -> Flask:
                                     notify_restocked_product(con, int(item["product_id"]), prev["name"])
                 con.execute("DELETE FROM offer_redemptions WHERE bill_id=?", (bill_id,))
             else:
-                cur = con.execute(
-                    "UPDATE bills SET order_status=? "
-                    "WHERE id=? AND order_status=? AND status='active'",
-                    (new_status, bill_id, current_status),
-                )
+                if new_status == "out_for_delivery":
+                    cur = con.execute(
+                        "UPDATE bills SET order_status=?, tracking_active=1, "
+                        "delivery_started_at=COALESCE(delivery_started_at, ?) "
+                        "WHERE id=? AND order_status=? AND status='active'",
+                        (new_status, now_iso, bill_id, current_status),
+                    )
+                elif new_status == "delivered":
+                    cur = con.execute(
+                        "UPDATE bills SET order_status=?, tracking_active=0, delivered_at=? "
+                        "WHERE id=? AND order_status=? AND status='active'",
+                        (new_status, now_iso, bill_id, current_status),
+                    )
+                else:
+                    cur = con.execute(
+                        "UPDATE bills SET order_status=? "
+                        "WHERE id=? AND order_status=? AND status='active'",
+                        (new_status, bill_id, current_status),
+                    )
                 if cur.rowcount != 1:
                     flash(f"Order #{bill_id} status changed already — please refresh.", "info")
                     return redirect(return_to)
@@ -6123,9 +6562,29 @@ def create_app() -> Flask:
     @owner_required
     def settings_page():
         con = get_db()
+        g.allow_map_csp = True
         current = get_settings(con)
         if request.method == "POST":
             form_kind = request.form.get("form_kind", "loyalty").strip()
+
+            if form_kind == "bakery_location":
+                blat, blng, b_ok = parse_lat_lng(
+                    request.form.get("bakery_lat"), request.form.get("bakery_lng")
+                )
+                blabel = request.form.get("bakery_address_label", "").strip()[:240]
+                if not b_ok:
+                    flash("Enter both a valid latitude (-90 to 90) and longitude (-180 to 180).", "error")
+                    return redirect(url_for("settings_page"))
+                with transaction(con):
+                    con.execute(
+                        "UPDATE settings SET bakery_lat=?, bakery_lng=?, bakery_address_label=?, updated_at=? WHERE id=1",
+                        (blat, blng, blabel or None, datetime.now().isoformat(timespec="seconds")),
+                    )
+                flash(
+                    "Bakery location saved for delivery maps." if blat is not None else "Bakery map pin cleared.",
+                    "success",
+                )
+                return redirect(url_for("settings_page"))
 
             if form_kind == "theme":
                 theme_mode = request.form.get("theme_mode", "auto").strip().lower()
@@ -6275,6 +6734,322 @@ def create_app() -> Flask:
             settings=current,
             festival_dates=festival_rows,
             festival_meta=FESTIVAL_META,
+        )
+
+    # ── Delivery Riders (Owner-managed accounts) ─────────────────────────
+    @application.route("/admin/riders", methods=["GET", "POST"])
+    @owner_required
+    def admin_riders():
+        con = get_db()
+        if request.method == "POST":
+            display_name = request.form.get("display_name", "").strip()[:80]
+            username = request.form.get("username", "").strip().lower()[:60]
+            phone_raw = request.form.get("phone", "").strip()
+            password = request.form.get("password", "")
+            phone_val, phone_ok = parse_phone(phone_raw)
+            if not display_name or len(display_name) < 2:
+                flash("Enter the rider's name (at least 2 characters).", "error")
+            elif not re.fullmatch(r"[a-z0-9._-]{3,40}", username):
+                flash("Username must be 3–40 characters (letters, numbers, dot, dash, or underscore).", "error")
+            elif phone_raw and not phone_ok:
+                flash("Enter a valid phone number (7–15 digits) or leave blank.", "error")
+            elif len(password) < 6:
+                flash("Temporary password must be at least 6 characters.", "error")
+            elif con.execute("SELECT 1 FROM users WHERE username=?", (username,)).fetchone():
+                flash(f"Username '{username}' is already taken.", "error")
+            else:
+                now_iso = datetime.now().isoformat(timespec="seconds")
+                with transaction(con):
+                    con.execute(
+                        """INSERT INTO users(username, password_hash, role, display_name, phone, is_active, created_at)
+                           VALUES(?, ?, 'rider', ?, ?, 1, ?)""",
+                        (username, generate_password_hash(password), display_name, phone_val, now_iso),
+                    )
+                flash(f"Delivery rider '{display_name}' ({username}) created.", "success")
+                return redirect(url_for("admin_riders"))
+
+        riders = [
+            dict(r)
+            for r in con.execute(
+                """SELECT u.id, u.username, u.display_name, u.phone, u.is_active, u.created_at,
+                          SUM(CASE WHEN b.order_status = 'out_for_delivery' AND b.status = 'active' THEN 1 ELSE 0 END) AS active_deliveries,
+                          SUM(CASE WHEN b.order_status = 'delivered' AND b.status = 'active' THEN 1 ELSE 0 END) AS completed_deliveries
+                   FROM users u
+                   LEFT JOIN bills b ON b.rider_id = u.id
+                   WHERE u.role = 'rider'
+                   GROUP BY u.id
+                   ORDER BY u.is_active DESC, u.id DESC"""
+            ).fetchall()
+        ]
+        return render_template("admin_riders.html", riders=riders)
+
+    @application.post("/admin/riders/<int:rider_id>/toggle")
+    @owner_required
+    def toggle_rider_active(rider_id: int):
+        con = get_db()
+        with transaction(con):
+            row = con.execute(
+                "SELECT id, display_name, username, is_active FROM users WHERE id=? AND role='rider'",
+                (rider_id,),
+            ).fetchone()
+            if row is None:
+                abort(404, description="Rider not found.")
+            new_state = 0 if row["is_active"] else 1
+            con.execute("UPDATE users SET is_active=? WHERE id=?", (new_state, rider_id))
+            if new_state == 0:
+                con.execute(
+                    "UPDATE bills SET tracking_active=0 WHERE rider_id=? AND order_status != 'delivered'",
+                    (rider_id,),
+                )
+        flash(
+            f"Rider '{row['display_name'] or row['username']}' {'activated' if new_state else 'deactivated'}.",
+            "success",
+        )
+        return redirect(url_for("admin_riders"))
+
+    @application.post("/admin/riders/<int:rider_id>/reset-password")
+    @owner_required
+    def reset_rider_password(rider_id: int):
+        con = get_db()
+        new_pw = request.form.get("new_password", "")
+        if len(new_pw) < 6:
+            flash("New password must be at least 6 characters.", "error")
+            return redirect(url_for("admin_riders"))
+        with transaction(con):
+            row = con.execute(
+                "SELECT id, display_name, username FROM users WHERE id=? AND role='rider'",
+                (rider_id,),
+            ).fetchone()
+            if row is None:
+                abort(404, description="Rider not found.")
+            con.execute(
+                "UPDATE users SET password_hash=? WHERE id=?",
+                (generate_password_hash(new_pw), rider_id),
+            )
+        flash(f"Password updated for rider '{row['display_name'] or row['username']}'.", "success")
+        return redirect(url_for("admin_riders"))
+
+    # ── Delivery Rider Dashboard & Live Location APIs ────────────────────
+    @application.route("/rider")
+    @rider_required
+    def rider_dashboard():
+        con = get_db()
+        g.allow_map_csp = True
+        rid = g.user["id"]
+        settings = get_settings(con)
+        rows = con.execute(
+            """SELECT b.id, b.day, b.created_at, b.customer_name, b.delivery_phone,
+                      b.delivery_address, b.delivery_lat, b.delivery_lng, b.order_notes,
+                      b.order_status, b.tracking_active, b.total, b.payment_status,
+                      b.delivery_started_at, b.delivered_at,
+                      b.rider_last_lat, b.rider_last_lng, b.rider_last_updated_at,
+                      COALESCE(SUM(bi.qty), 0) AS item_count
+               FROM bills b
+               LEFT JOIN bill_items bi ON bi.bill_id = b.id
+               WHERE b.rider_id = ? AND b.order_source = 'online'
+                 AND b.fulfillment_type = 'delivery' AND b.status = 'active'
+                 AND b.order_status IN ('accepted', 'preparing', 'ready', 'out_for_delivery', 'delivered')
+               GROUP BY b.id
+               ORDER BY
+                 CASE b.order_status
+                   WHEN 'out_for_delivery' THEN 1
+                   WHEN 'ready' THEN 2
+                   WHEN 'preparing' THEN 3
+                   WHEN 'accepted' THEN 4
+                   ELSE 5
+                 END ASC,
+                 b.id DESC
+               LIMIT 40""",
+            (rid,),
+        ).fetchall()
+        active_orders = [dict(r) for r in rows if r["order_status"] != "delivered"]
+        completed_orders = [dict(r) for r in rows if r["order_status"] == "delivered"][:10]
+        return render_template(
+            "rider_dashboard.html",
+            active_orders=active_orders,
+            completed_orders=completed_orders,
+            rider_name=g.user["display_name"] or g.user["username"],
+            bakery_location={
+                "lat": settings.get("bakery_lat"),
+                "lng": settings.get("bakery_lng"),
+                "label": settings.get("bakery_address_label") or application.config["BAKERY_NAME"],
+            },
+        )
+
+    @application.post("/rider/orders/<int:bill_id>/start")
+    @rider_required
+    def rider_start_delivery(bill_id: int):
+        con = get_db()
+        rid = g.user["id"]
+        now_iso = datetime.now().isoformat(timespec="seconds")
+        with transaction(con):
+            bill = con.execute(
+                "SELECT id, rider_id, status, order_status, fulfillment_type FROM bills WHERE id=?",
+                (bill_id,),
+            ).fetchone()
+            if bill is None or bill["rider_id"] != rid:
+                abort(403, description="This delivery order is not assigned to you.")
+            if bill["status"] != "active" or bill["fulfillment_type"] != "delivery":
+                flash("This order is no longer active for delivery.", "error")
+                return redirect(url_for("rider_dashboard"))
+            if bill["order_status"] == "out_for_delivery":
+                flash(f"Order #{bill_id} is already out for delivery.", "info")
+                return redirect(url_for("rider_dashboard"))
+            if bill["order_status"] not in ("accepted", "preparing", "ready"):
+                flash(f"Order #{bill_id} cannot start delivery from its current status.", "error")
+                return redirect(url_for("rider_dashboard"))
+            con.execute(
+                """UPDATE bills
+                   SET order_status='out_for_delivery', tracking_active=1,
+                       delivery_started_at=COALESCE(delivery_started_at, ?)
+                   WHERE id=? AND rider_id=? AND status='active'""",
+                (now_iso, bill_id, rid),
+            )
+        flash(f"Order #{bill_id} is now Out for delivery! Tap 'Share live location' to allow GPS updates.", "success")
+        return redirect(url_for("rider_dashboard"))
+
+    @application.post("/rider/orders/<int:bill_id>/deliver")
+    @rider_required
+    def rider_mark_delivered(bill_id: int):
+        con = get_db()
+        rid = g.user["id"]
+        now_iso = datetime.now().isoformat(timespec="seconds")
+        with transaction(con):
+            bill = con.execute(
+                "SELECT id, rider_id, status, order_status FROM bills WHERE id=?",
+                (bill_id,),
+            ).fetchone()
+            if bill is None or bill["rider_id"] != rid:
+                abort(403, description="This delivery order is not assigned to you.")
+            if bill["status"] != "active" or bill["order_status"] != "out_for_delivery":
+                flash(f"Order #{bill_id} must be Out for delivery before marking Delivered.", "error")
+                return redirect(url_for("rider_dashboard"))
+            con.execute(
+                """UPDATE bills
+                   SET order_status='delivered', tracking_active=0, delivered_at=?
+                   WHERE id=? AND rider_id=? AND order_status='out_for_delivery'""",
+                (now_iso, bill_id, rid),
+            )
+        flash(f"Order #{bill_id} marked Delivered! Live location sharing stopped.", "success")
+        return redirect(url_for("rider_dashboard"))
+
+    @application.post("/api/rider/orders/<int:bill_id>/location")
+    @rider_required
+    def rider_update_location(bill_id: int):
+        con = get_db()
+        rid = g.user["id"]
+        payload = request.get_json(silent=True) or {}
+        lat_val, lng_val, coords_ok = parse_lat_lng(payload.get("lat"), payload.get("lng"))
+        if not coords_ok or lat_val is None or lng_val is None:
+            return jsonify({"ok": False, "error": "Invalid latitude or longitude."}), 400
+        now_iso = datetime.now().isoformat(timespec="seconds")
+        with transaction(con):
+            bill = con.execute(
+                "SELECT id, rider_id, status, order_status, tracking_active FROM bills WHERE id=?",
+                (bill_id,),
+            ).fetchone()
+            if bill is None:
+                return jsonify({"ok": False, "error": "Order not found."}), 404
+            if bill["rider_id"] != rid:
+                return jsonify({"ok": False, "error": "Not assigned to this delivery."}), 403
+            if bill["status"] != "active" or bill["order_status"] != "out_for_delivery" or not bill["tracking_active"]:
+                return jsonify({"ok": False, "error": "Tracking is inactive — delivery not in progress."}), 409
+            con.execute(
+                """UPDATE bills
+                   SET rider_last_lat=?, rider_last_lng=?, rider_last_updated_at=?
+                   WHERE id=? AND rider_id=? AND order_status='out_for_delivery' AND status='active'""",
+                (lat_val, lng_val, now_iso, bill_id, rid),
+            )
+        return jsonify({
+            "ok": True,
+            "bill_id": bill_id,
+            "lat": lat_val,
+            "lng": lng_val,
+            "updated_at": now_iso,
+        })
+
+    @application.get("/api/orders/<int:bill_id>/tracking")
+    def order_tracking_status(bill_id: int):
+        con = get_db()
+        user = get_current_user_row(con)
+        if user is None:
+            return jsonify({"ok": False, "error": "Authentication required."}), 401
+        bill = con.execute(
+            """SELECT b.id, b.customer_id, b.rider_id, b.status, b.order_source,
+                      b.fulfillment_type, b.order_status, b.tracking_active,
+                      b.delivery_lat, b.delivery_lng,
+                      b.delivery_started_at, b.delivered_at,
+                      b.rider_last_lat, b.rider_last_lng, b.rider_last_updated_at,
+                      COALESCE(u.display_name, u.username) AS rider_name
+               FROM bills b
+               LEFT JOIN users u ON u.id = b.rider_id
+               WHERE b.id = ?""",
+            (bill_id,),
+        ).fetchone()
+        if bill is None:
+            return jsonify({"ok": False, "error": "Order not found."}), 404
+        is_allowed = (
+            user["role"] == "owner"
+            or (user["role"] == "customer" and user["customer_id"] and bill["customer_id"] == user["customer_id"])
+            or (user["role"] == "rider" and bill["rider_id"] == user["id"])
+        )
+        if not is_allowed:
+            return jsonify({"ok": False, "error": "Access denied."}), 403
+        settings = get_settings(con)
+        is_live_active = bool(
+            bill["status"] == "active"
+            and bill["order_status"] == "out_for_delivery"
+            and bill["tracking_active"]
+        )
+        stale_seconds = None
+        location_available = False
+        if is_live_active and bill["rider_last_lat"] is not None and bill["rider_last_lng"] is not None and bill["rider_last_updated_at"]:
+            try:
+                upd_dt = datetime.fromisoformat(bill["rider_last_updated_at"])
+                stale_seconds = max(0, int((datetime.now() - upd_dt).total_seconds()))
+                location_available = stale_seconds <= 45
+            except ValueError:
+                location_available = False
+        return jsonify({
+            "ok": True,
+            "bill_id": bill["id"],
+            "order_status": bill["order_status"],
+            "status_label": ORDER_STATUS_LABELS.get(bill["order_status"], bill["order_status"]),
+            "tracking_active": is_live_active,
+            "location_available": location_available,
+            "stale_seconds": stale_seconds,
+            "rider_name": bill["rider_name"],
+            "rider": {
+                "lat": bill["rider_last_lat"] if is_live_active else None,
+                "lng": bill["rider_last_lng"] if is_live_active else None,
+                "updated_at": bill["rider_last_updated_at"],
+            },
+            "bakery": {
+                "lat": settings.get("bakery_lat"),
+                "lng": settings.get("bakery_lng"),
+                "label": settings.get("bakery_address_label") or application.config["BAKERY_NAME"],
+            },
+            "doorstep": {
+                "lat": bill["delivery_lat"],
+                "lng": bill["delivery_lng"],
+            },
+            "delivery_started_at": bill["delivery_started_at"],
+            "delivered_at": bill["delivered_at"],
+        })
+
+    # ── Public Portfolio Demo Mode (Clearly Labelled Simulated Rider) ────
+    @application.get("/demo-tracking")
+    def demo_tracking():
+        con = get_db()
+        settings = get_settings(con)
+        g.allow_map_csp = True
+        b_lat = settings.get("bakery_lat") if settings.get("bakery_lat") is not None else 16.9891
+        b_lng = settings.get("bakery_lng") if settings.get("bakery_lng") is not None else 82.2475
+        return render_template(
+            "demo_tracking.html",
+            bakery_lat=b_lat,
+            bakery_lng=b_lng,
+            animations_enabled=bool(settings.get("animations_enabled", 1)),
         )
 
     @application.route("/festivals", methods=["GET", "POST"])

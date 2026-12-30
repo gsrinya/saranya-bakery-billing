@@ -83,7 +83,7 @@
   }
   .sl-tabs {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     background: #efe6d8;
     padding: 4px;
     border-radius: 12px;
@@ -95,12 +95,13 @@
     background: transparent;
     color: #6f5d50;
     font: inherit;
-    font-size: 0.95rem;
+    font-size: 0.92rem;
     font-weight: 600;
     min-height: 42px;
     border-radius: 9px;
     cursor: pointer;
-    padding: 0 12px;
+    padding: 0 8px;
+    white-space: nowrap;
   }
   .sl-tab:hover { color: #241913; background: transparent; }
   .sl-tab.active {
@@ -221,6 +222,8 @@
 </style>
 
 {% set is_owner_tab = (active_card == 'owner') %}
+{% set is_rider_tab = (active_card == 'rider') %}
+{% set is_customer_tab = (not is_owner_tab and not is_rider_tab) %}
 <div class="sl-split">
   <aside class="sl-brand-pane">
     <div>
@@ -270,24 +273,25 @@
       <h1 class="sl-heading">Sign in</h1>
 
       <div class="sl-tabs" role="tablist" aria-label="Choose sign in type">
-        <button type="button" class="sl-tab {{ 'active' if not is_owner_tab }}" role="tab" aria-selected="{{ 'false' if is_owner_tab else 'true' }}" data-role="customer">Customer</button>
+        <button type="button" class="sl-tab {{ 'active' if is_customer_tab }}" role="tab" aria-selected="{{ 'true' if is_customer_tab else 'false' }}" data-role="customer">Customer</button>
         <button type="button" class="sl-tab {{ 'active' if is_owner_tab }}" role="tab" aria-selected="{{ 'true' if is_owner_tab else 'false' }}" data-role="owner">Owner</button>
+        <button type="button" class="sl-tab {{ 'active' if is_rider_tab }}" role="tab" aria-selected="{{ 'true' if is_rider_tab else 'false' }}" data-role="rider">Rider</button>
       </div>
 
       <form method="post" action="{{ url_for('login') }}" class="sl-form">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <input type="hidden" name="next" value="{{ next_url }}">
-        <input type="hidden" name="card" id="sl-card-input" value="{{ 'owner' if is_owner_tab else 'customer' }}">
+        <input type="hidden" name="card" id="sl-card-input" value="{{ active_card if active_card in ('owner', 'customer', 'rider') else 'customer' }}">
 
         <div class="sl-field">
-          <label class="sl-label" for="sl-identifier">Email</label>
+          <label class="sl-label" for="sl-identifier" id="sl-id-label">{{ 'Username' if is_rider_tab else 'Email' if is_customer_tab else 'Email or username' }}</label>
           <input
             type="text"
             id="sl-identifier"
             name="identifier"
             class="sl-input"
-            value="{{ owner_username if is_owner_tab else customer_email }}"
-            placeholder="{{ 'Email or username' if is_owner_tab else 'you@example.com' }}"
+            value="{{ owner_username if (is_owner_tab or is_rider_tab) else customer_email }}"
+            placeholder="{{ 'Rider username' if is_rider_tab else 'Email or username' if is_owner_tab else 'you@example.com' }}"
             autocomplete="username"
             required
             autofocus
@@ -331,11 +335,11 @@
         </div>
 
         <button type="submit" class="sl-submit" id="sl-submit-btn">
-          {{ 'Sign in as Owner' if is_owner_tab else 'Sign in as Customer' }}
+          {{ 'Sign in as Rider' if is_rider_tab else 'Sign in as Owner' if is_owner_tab else 'Sign in as Customer' }}
         </button>
       </form>
 
-      <div class="sl-signup {{ 'hidden' if is_owner_tab }}" id="sl-signup-row">
+      <div class="sl-signup {{ 'hidden' if not is_customer_tab }}" id="sl-signup-row">
         New customer? <a href="{{ url_for('customer_register', next=next_url) }}">Sign up</a>
       </div>
       <div class="sl-signup {{ 'hidden' if not is_owner_tab }}" id="sl-owner-setup-row">
@@ -344,6 +348,9 @@
         {% else %}
           New owner? <a href="{{ url_for('owner_signup') }}">Sign up with setup code</a>
         {% endif %}
+      </div>
+      <div class="sl-signup {{ 'hidden' if not is_rider_tab }}" id="sl-rider-note-row">
+        Delivery rider accounts are created by the bakery owner.
       </div>
     </div>
   </main>
@@ -356,6 +363,8 @@
   const submitBtn = document.getElementById("sl-submit-btn");
   const signupRow = document.getElementById("sl-signup-row");
   const ownerSetupRow = document.getElementById("sl-owner-setup-row");
+  const riderNoteRow = document.getElementById("sl-rider-note-row");
+  const idLabel = document.getElementById("sl-id-label");
   const idInput = document.getElementById("sl-identifier");
   const forgotLink = document.getElementById("sl-forgot-link");
   const pwInput = document.getElementById("sl-password");
@@ -365,17 +374,22 @@
 
   const setRole = (role) => {
     const isCustomer = role === "customer";
+    const isOwner = role === "owner";
+    const isRider = role === "rider";
     tabs.forEach((t) => {
       const active = t.dataset.role === role;
       t.classList.toggle("active", active);
       t.setAttribute("aria-selected", active ? "true" : "false");
     });
     if (cardInput) cardInput.value = role;
-    if (submitBtn) submitBtn.textContent = isCustomer ? "Sign in as Customer" : "Sign in as Owner";
+    if (submitBtn) submitBtn.textContent = isRider ? "Sign in as Rider" : isOwner ? "Sign in as Owner" : "Sign in as Customer";
     if (signupRow) signupRow.classList.toggle("hidden", !isCustomer);
-    if (ownerSetupRow) ownerSetupRow.classList.toggle("hidden", isCustomer);
-    if (idInput) idInput.placeholder = isCustomer ? "you@example.com" : "Email or username";
+    if (ownerSetupRow) ownerSetupRow.classList.toggle("hidden", !isOwner);
+    if (riderNoteRow) riderNoteRow.classList.toggle("hidden", !isRider);
+    if (idLabel) idLabel.textContent = isRider ? "Username" : isOwner ? "Email or username" : "Email";
+    if (idInput) idInput.placeholder = isRider ? "Rider username" : isOwner ? "Email or username" : "you@example.com";
     if (forgotLink) {
+      forgotLink.style.display = isRider ? "none" : "";
       forgotLink.href = isCustomer ? forgotLink.dataset.customerUrl : forgotLink.dataset.ownerUrl;
     }
   };

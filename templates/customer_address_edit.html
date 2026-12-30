@@ -1,12 +1,16 @@
 {% extends "base.html" %}
+{% from "_account_shell.html" import acct_sidebar with context %}
 {% block title %}Edit Address — {{ bakery_name }}{% endblock %}
 {% block body %}
+<div class="acct-shell">
+{{ acct_sidebar('addresses') }}
+<div class="acct-content">
 <div class="page-head">
   <h1>Edit Address</h1>
   <a href="{{ url_for('customer_addresses') }}" class="btn btn-secondary btn-sm">&larr; Back to Addresses</a>
 </div>
 
-<div class="card" style="max-width:600px;">
+<div class="card" style="max-width:680px;">
   <form method="post" class="form-stack">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <label class="field">
@@ -31,6 +35,23 @@
         <input type="tel" name="phone" value="{{ addr.phone or '' }}" placeholder="10-digit mobile number">
       </label>
     </div>
+    <div class="field">
+      <span>Doorstep Map Pin <span class="muted" style="font-weight:400;">(optional)</span></span>
+      <div class="sb-map-wrap">
+        <div id="edit-addr-pin-map" class="sb-map" aria-label="Doorstep location map"></div>
+        <div class="sb-map-status">
+          <span id="edit-addr-pin-status">Tap the map to move your doorstep pin.</span>
+          <div class="actions" style="gap:6px;">
+            <button type="button" id="edit-addr-pin-geo" class="btn-secondary btn-sm">Use my location</button>
+            <button type="button" id="edit-addr-pin-clear" class="btn-secondary btn-sm">Clear pin</button>
+          </div>
+        </div>
+      </div>
+      <div class="form-grid" style="margin-top:8px;">
+        <input type="number" step="0.000001" min="-90" max="90" name="lat" id="edit_addr_lat" value="{{ addr.lat if addr.lat is not none else '' }}" placeholder="Latitude (optional)" aria-label="Latitude">
+        <input type="number" step="0.000001" min="-180" max="180" name="lng" id="edit_addr_lng" value="{{ addr.lng if addr.lng is not none else '' }}" placeholder="Longitude (optional)" aria-label="Longitude">
+      </div>
+    </div>
     <label style="display:inline-flex; align-items:center; gap:8px; font-weight:600; cursor:pointer;">
       <input type="checkbox" name="is_default" value="1" {% if addr.is_default %}checked{% endif %} style="width:18px; height:18px;">
       Set as my default delivery address
@@ -41,4 +62,29 @@
     </div>
   </form>
 </div>
+</div>
+</div>
+<link rel="stylesheet" href="{{ url_for('static', filename='vendor/leaflet/leaflet.css') }}">
+<script src="{{ url_for('static', filename='vendor/leaflet/leaflet.js') }}"></script>
+<script src="{{ url_for('static', filename='tracking.js') }}"></script>
+<script nonce="{{ csp_nonce }}">
+document.addEventListener("DOMContentLoaded", () => {
+  if (window.SaranyaTracking) {
+    window.SaranyaTracking.initPinPicker({
+      mapId: "edit-addr-pin-map",
+      latInputId: "edit_addr_lat",
+      lngInputId: "edit_addr_lng",
+      statusId: "edit-addr-pin-status",
+      geoBtnId: "edit-addr-pin-geo",
+      clearBtnId: "edit-addr-pin-clear",
+      defaultLat: {{ (addr.lat if addr.lat is not none else default_map_lat)|tojson }},
+      defaultLng: {{ (addr.lng if addr.lng is not none else default_map_lng)|tojson }},
+      emoji: "H",
+      markerClass: "sb-marker-home",
+      label: "Doorstep pin",
+      emptyText: "Tap the map to place a pin on your doorstep.",
+    });
+  }
+});
+</script>
 {% endblock %}

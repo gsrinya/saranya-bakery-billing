@@ -1,0 +1,85 @@
+{% extends "base.html" %}
+{% block title %}Demo Delivery Tracking — {{ bakery_name }}{% endblock %}
+{% block body %}
+<div class="demo-banner" role="note">
+  <div>
+    <span class="demo-badge">Demo Mode</span>
+    <strong>Simulated rider for portfolio preview.</strong> This is NOT a real order or live GPS feed.
+  </div>
+  <a href="{{ url_for('home') }}" class="btn btn-secondary btn-sm">&larr; Back to Home</a>
+</div>
+
+<div class="card">
+  <h1 style="margin:0 0 4px; font-size:1.3rem;">Order Tracking Preview</h1>
+  <div class="muted" style="font-size:0.88rem;">Preview the status steps, simulated rider map route, and order animations.</div>
+
+  <div class="trk-timeline" aria-label="Simulated order progress">
+    <div class="trk-step" data-demo-step="new"><span class="trk-dot">1</span><span>Placed</span></div>
+    <div class="trk-step" data-demo-step="accepted"><span class="trk-dot">2</span><span>Accepted</span></div>
+    <div class="trk-step" data-demo-step="preparing"><span class="trk-dot">3</span><span>Preparing</span></div>
+    <div class="trk-step" data-demo-step="out_for_delivery"><span class="trk-dot">4</span><span>Out for delivery</span></div>
+    <div class="trk-step" data-demo-step="delivered"><span class="trk-dot">5</span><span>Delivered</span></div>
+  </div>
+
+  <div class="sb-map-wrap">
+    <div id="demo-map" class="sb-map sb-map-lg" aria-label="Simulated delivery route map"></div>
+    <div class="sb-map-status">
+      <span id="demo-msg"><strong>DEMO:</strong> Press Play to start simulated rider.</span>
+      <span class="sb-live-pill is-stale" id="demo-time">Simulated</span>
+    </div>
+  </div>
+  <div class="sb-map-legend">
+    <span><span class="sb-pin-dot" style="background:#5f3419;"></span>Sample Bakery</span>
+    <span><span class="sb-pin-dot" style="background:#1b6b3a;"></span>Simulated Rider</span>
+    <span><span class="sb-pin-dot" style="background:#4b3f8f;"></span>Sample Doorstep</span>
+  </div>
+
+  <div class="actions" style="margin-top:14px; flex-wrap:wrap;">
+    <button type="button" id="demo-play">&#9654; Play simulation</button>
+    <button type="button" id="demo-pause" class="btn-secondary">Pause</button>
+    <button type="button" id="demo-reset" class="btn-secondary">Reset</button>
+  </div>
+</div>
+
+<div class="card">
+  <h2 style="margin-top:0; font-size:1.05rem;">Preview Order Animations</h2>
+  <p class="muted" style="font-size:0.86rem; margin-top:-4px;">
+    Both animations have a Close button, support Escape, and respect your device's reduced-motion setting.
+  </p>
+  <div class="actions" style="flex-wrap:wrap;">
+    <button type="button" class="btn-secondary" data-preview-anim="anim-placed">Preview "Order Placed"</button>
+    <button type="button" class="btn-secondary" data-preview-anim="anim-delivered">Preview "Order Delivered"</button>
+  </div>
+</div>
+
+{# Include hidden animation dialogs for preview triggers #}
+{% set show_placed_anim = true %}
+{% set show_delivered_anim = true %}
+{% set anim_start_hidden = true %}
+{% include "_order_animations.html" %}
+
+<link rel="stylesheet" href="{{ url_for('static', filename='vendor/leaflet/leaflet.css') }}">
+<script src="{{ url_for('static', filename='vendor/leaflet/leaflet.js') }}"></script>
+<script src="{{ url_for('static', filename='tracking.js') }}"></script>
+<script nonce="{{ csp_nonce }}">
+document.addEventListener("DOMContentLoaded", () => {
+  // Keep preview modals hidden on load (only opened when user clicks Preview buttons)
+  const p = document.getElementById("anim-placed");
+  const d = document.getElementById("anim-delivered");
+  if (p) { p.removeAttribute("data-auto-anim"); p.classList.add("is-hidden"); }
+  if (d) { d.removeAttribute("data-auto-anim"); d.classList.add("is-hidden"); }
+  if (window.SaranyaTracking) {
+    window.SaranyaTracking.initDemoTracker({
+      mapId: "demo-map",
+      msgId: "demo-msg",
+      timeId: "demo-time",
+      playBtnId: "demo-play",
+      pauseBtnId: "demo-pause",
+      resetBtnId: "demo-reset",
+      bakeryLat: {{ bakery_lat|tojson }},
+      bakeryLng: {{ bakery_lng|tojson }},
+    });
+  }
+});
+</script>
+{% endblock %}

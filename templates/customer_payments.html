@@ -1,6 +1,10 @@
 {% extends "base.html" %}
+{% from "_account_shell.html" import acct_sidebar with context %}
 {% block title %}Payment Options — {{ bakery_name }}{% endblock %}
 {% block body %}
+<div class="acct-shell">
+{{ acct_sidebar('payments') }}
+<div class="acct-content">
 <div class="page-head">
   <h1>Payment Options</h1>
   <a href="{{ url_for('customer_account') }}" class="btn btn-secondary btn-sm">&larr; My Account</a>
@@ -36,5 +40,7 @@
 
 <div class="flash info" role="note">
   For your safety, {{ bakery_name }} does not offer loans, credit cards, cashback wallets, or EMI schemes.
+</div>
+</div>
 </div>
 {% endblock %}

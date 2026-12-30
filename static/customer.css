@@ -358,7 +358,7 @@ main {
   display: none;
 }
 
-@media (max-width: 768px) {
+@media (max-width: 599px) {
   body.has-bottom-nav header.topbar .nav-wrap {
     flex-wrap: nowrap;
     padding: 8px 12px;

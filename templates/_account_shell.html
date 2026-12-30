@@ -1,0 +1,65 @@
+{# Shared My Account desktop sidebar (hidden on mobile <=959px).
+   Pass active_key: 'account' | 'orders' | 'addresses' | 'wishlist' | 'coupons' | 'loyalty' | 'reminders' | 'payments' | 'help' #}
+{% macro acct_sidebar(active_key='account') %}
+<aside class="acct-sidebar no-print" aria-label="My Account navigation">
+  {% if nav_customer_card %}
+  <div class="acct-side-head">
+    <div class="acct-side-name">{{ nav_customer_card.name }}</div>
+    {% if nav_customer_card.phone %}
+      <div class="acct-side-phone">{{ nav_customer_card.phone }}</div>
+    {% elif nav_customer_card.email %}
+      <div class="acct-side-phone">{{ nav_customer_card.email }}</div>
+    {% endif %}
+    <div style="margin-top:8px;">
+      <span class="badge {{ nav_customer_card.badge_class }}" style="font-size:0.7rem; padding:3px 9px;">{{ nav_customer_card.badge_label }}</span>
+    </div>
+  </div>
+  {% endif %}
+  <nav class="acct-side-nav" aria-label="Account sections">
+    <a href="{{ url_for('customer_account') }}" class="acct-side-link {{ 'active' if active_key == 'account' }}" {{ 'aria-current="page"'|safe if active_key == 'account' }}>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 20a8 8 0 0 1 16 0"/></svg>
+      <span>Profile &amp; Overview</span>
+    </a>
+    <a href="{{ url_for('my_orders') }}" class="acct-side-link {{ 'active' if active_key == 'orders' }}" {{ 'aria-current="page"'|safe if active_key == 'orders' }}>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"/><path d="M3 6h18"/><path d="M16 10a4 4 0 0 1-8 0"/></svg>
+      <span>Orders</span>
+    </a>
+    <a href="{{ url_for('customer_addresses') }}" class="acct-side-link {{ 'active' if active_key == 'addresses' }}" {{ 'aria-current="page"'|safe if active_key == 'addresses' }}>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 10c0 7-9 13-9 13S3 17 3 10a9 9 0 1 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
+      <span>Addresses</span>
+    </a>
+    <a href="{{ url_for('wishlist_view') }}" class="acct-side-link {{ 'active' if active_key == 'wishlist' }}" {{ 'aria-current="page"'|safe if active_key == 'wishlist' }}>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><circle cx="7" cy="7" r="1.5"/></svg>
+      <span>Wishlist</span>
+    </a>
+    <a href="{{ url_for('events_page') }}" class="acct-side-link {{ 'active' if active_key == 'coupons' }}" {{ 'aria-current="page"'|safe if active_key == 'coupons' }}>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="8" width="18" height="13" rx="2"/><path d="M12 8v13"/><path d="M3 12h18"/></svg>
+      <span>Coupons</span>
+    </a>
+    <a href="{{ url_for('customer_account') }}#loyalty-section" class="acct-side-link {{ 'active' if active_key == 'loyalty' }}">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="6"/><path d="M15.477 12.89L17 22l-5-3-5 3 1.523-9.11"/></svg>
+      <span>Loyalty Badge</span>
+    </a>
+    <a href="{{ url_for('customer_reminders') }}" class="acct-side-link {{ 'active' if active_key == 'reminders' }}" {{ 'aria-current="page"'|safe if active_key == 'reminders' }}>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+      <span>Reminders{% if unread_notif_count %} <span class="badge ok" style="font-size:0.65rem; padding:1px 6px;">{{ unread_notif_count }}</span>{% endif %}</span>
+    </a>
+    <a href="{{ url_for('customer_payments') }}" class="acct-side-link {{ 'active' if active_key == 'payments' }}" {{ 'aria-current="page"'|safe if active_key == 'payments' }}>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/></svg>
+      <span>Payment Options</span>
+    </a>
+    <a href="{{ url_for('customer_help') }}" class="acct-side-link {{ 'active' if active_key == 'help' }}" {{ 'aria-current="page"'|safe if active_key == 'help' }}>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+      <span>Help</span>
+    </a>
+    <div class="acct-side-sep" role="separator"></div>
+    <form method="post" action="{{ url_for('logout') }}" style="margin:0;">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button type="submit" class="acct-side-logout">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+        <span>Logout</span>
+      </button>
+    </form>
+  </nav>
+</aside>
+{% endmacro %}

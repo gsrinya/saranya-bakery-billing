@@ -1,6 +1,10 @@
 {% extends "base.html" %}
+{% from "_account_shell.html" import acct_sidebar with context %}
 {% block title %}My Orders — {{ bakery_name }}{% endblock %}
 {% block body %}
+<div class="acct-shell">
+{{ acct_sidebar('orders') }}
+<div class="acct-content">
 <div class="page-head">
   <div>
     <h1>My Orders</h1>
@@ -33,6 +37,7 @@
 {% endif %}
 
 {% if orders %}
+  <div class="orders-grid">
   {% for o in orders %}
     <article class="ord-card {{ 'is-voided' if o.status == 'voided' }}" data-order-card="{{ o.id }}">
       <div class="ord-card-top">
@@ -120,6 +125,7 @@
       {% endif %}
     </article>
   {% endfor %}
+  </div>
 
   {% if has_more %}
     <div style="text-align:center; margin:14px 0;">
@@ -136,6 +142,8 @@
     </a>
   </div>
 {% endif %}
+</div>
+</div>
 
 <script nonce="{{ csp_nonce }}">
 (() => {

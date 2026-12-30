@@ -1,6 +1,10 @@
 {% extends "base.html" %}
+{% from "_account_shell.html" import acct_sidebar with context %}
 {% block title %}Saved Addresses — {{ bakery_name }}{% endblock %}
 {% block body %}
+<div class="acct-shell">
+{{ acct_sidebar('addresses') }}
+<div class="acct-content">
 <div class="page-head">
   <div>
     <h1>Saved Addresses</h1>
@@ -9,9 +13,11 @@
   <a href="{{ url_for('customer_account') }}" class="btn btn-secondary btn-sm">&larr; My Account</a>
 </div>
 
-<div class="card" style="padding:14px;">
+<div class="addr-layout">
+<div class="card" style="padding:14px; margin-bottom:0;">
   <h2 style="margin-top:0; font-size:1.05rem;">Your Addresses ({{ addresses|length }})</h2>
   {% if addresses %}
+    <div class="addr-cards-grid">
     {% for a in addresses %}
       <article class="addr-card {{ 'is-default' if a.is_default }}" data-addr-card="{{ a.id }}">
         <div class="addr-card-head">
@@ -26,6 +32,7 @@
         <div style="font-size:0.9rem; line-height:1.45;">{{ a.address_text }}</div>
         {% if a.landmark %}<div class="muted" style="font-size:0.82rem; margin-top:2px;">Landmark: {{ a.landmark }}</div>{% endif %}
         {% if a.phone %}<div class="muted" style="font-size:0.82rem; margin-top:2px;">Phone: {{ a.phone }}</div>{% endif %}
+        {% if a.lat is not none and a.lng is not none %}<div class="gain" style="font-size:0.78rem; margin-top:2px;">&#128205; Doorstep pin saved ({{ "%.4f"|format(a.lat) }}, {{ "%.4f"|format(a.lng) }})</div>{% endif %}
 
         <div class="addr-actions">
           {% if not a.is_default %}
@@ -43,13 +50,14 @@
         </div>
       </article>
     {% endfor %}
+    </div>
   {% else %}
     <div class="empty" style="padding:14px;">No saved addresses yet. Add your first delivery address below!</div>
   {% endif %}
   <div id="share-status" class="muted" style="font-size:0.84rem; margin-top:6px;" role="status" aria-live="polite"></div>
 </div>
 
-<div class="card" id="add-address">
+<div class="card addr-add-panel" id="add-address" style="margin-bottom:0;">
   <h2 style="margin-top:0; font-size:1.1rem;">Add New Address</h2>
   <form method="post" class="form-stack">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -75,12 +83,32 @@
         <input type="tel" name="phone" value="{{ default_phone }}" placeholder="10-digit mobile number">
       </label>
     </div>
+    <div class="field">
+      <span>Doorstep Map Pin <span class="muted" style="font-weight:400;">(optional — helps delivery tracking)</span></span>
+      <div class="sb-map-wrap">
+        <div id="addr-pin-map" class="sb-map" aria-label="Doorstep location map"></div>
+        <div class="sb-map-status">
+          <span id="addr-pin-status">Tap the map to place a pin on your doorstep.</span>
+          <div class="actions" style="gap:6px;">
+            <button type="button" id="addr-pin-geo" class="btn-secondary btn-sm">Use my location</button>
+            <button type="button" id="addr-pin-clear" class="btn-secondary btn-sm">Clear pin</button>
+          </div>
+        </div>
+      </div>
+      <div class="form-grid" style="margin-top:8px;">
+        <input type="number" step="0.000001" min="-90" max="90" name="lat" id="addr_lat" placeholder="Latitude (optional)" aria-label="Latitude">
+        <input type="number" step="0.000001" min="-180" max="180" name="lng" id="addr_lng" placeholder="Longitude (optional)" aria-label="Longitude">
+      </div>
+    </div>
     <label style="display:inline-flex; align-items:center; gap:8px; font-weight:600; cursor:pointer;">
       <input type="checkbox" name="is_default" value="1" checked style="width:18px; height:18px;">
       Set as my default delivery address
     </label>
     <button type="submit" class="mobile-full">Add New Address</button>
   </form>
+</div>
+</div>
+</div>
 </div>
 
 <script nonce="{{ csp_nonce }}">
@@ -105,5 +133,28 @@
     }
   });
 })();
+</script>
+<link rel="stylesheet" href="{{ url_for('static', filename='vendor/leaflet/leaflet.css') }}">
+<script src="{{ url_for('static', filename='vendor/leaflet/leaflet.js') }}"></script>
+<script src="{{ url_for('static', filename='tracking.js') }}"></script>
+<script nonce="{{ csp_nonce }}">
+document.addEventListener("DOMContentLoaded", () => {
+  if (window.SaranyaTracking) {
+    window.SaranyaTracking.initPinPicker({
+      mapId: "addr-pin-map",
+      latInputId: "addr_lat",
+      lngInputId: "addr_lng",
+      statusId: "addr-pin-status",
+      geoBtnId: "addr-pin-geo",
+      clearBtnId: "addr-pin-clear",
+      defaultLat: {{ default_map_lat|tojson }},
+      defaultLng: {{ default_map_lng|tojson }},
+      emoji: "H",
+      markerClass: "sb-marker-home",
+      label: "Doorstep pin",
+      emptyText: "Tap the map to place a pin on your doorstep.",
+    });
+  }
+});
 </script>
 {% endblock %}

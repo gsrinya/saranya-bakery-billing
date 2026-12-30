@@ -1,0 +1,107 @@
+{% extends "base.html" %}
+{% block title %}Delivery Dashboard — {{ bakery_name }}{% endblock %}
+{% block body %}
+<section class="rider-hero">
+  <div>
+    <h1>Delivery Dashboard</h1>
+    <div style="font-size:0.88rem; opacity:0.9;">Signed in as {{ rider_name }}</div>
+  </div>
+  <span class="badge" style="background:rgba(255,255,255,0.2); color:#fff; border:1px solid rgba(255,255,255,0.35);">
+    {{ active_orders|length }} active
+  </span>
+</section>
+
+<div class="card" style="background:#fffaf3; border-color:#e6dac8; font-size:0.86rem;">
+  <strong>Location privacy:</strong> Your phone shares GPS coordinates every <strong>10 seconds</strong> <em>only</em> while you tap <strong>Share live location</strong> on an active delivery. Sharing stops immediately once you tap <strong>Delivered</strong> (or if an order is cancelled).
+</div>
+
+<h2 style="font-size:1.1rem; margin:16px 0 8px;">Assigned Deliveries</h2>
+{% if active_orders %}
+  {% for o in active_orders %}
+    <article class="rider-card {{ 'is-active' if o.order_status == 'out_for_delivery' }}">
+      <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px; flex-wrap:wrap;">
+        <div>
+          <strong style="font-size:1.05rem;">Order #{{ o.id }}</strong>
+          <div class="muted" style="font-size:0.84rem;">{{ o.customer_name or 'Customer' }} · {{ o.item_count }} item{{ '' if o.item_count == 1 else 's' }}</div>
+        </div>
+        <span class="badge badge-st-{{ o.order_status }}">{{ order_status_labels.get(o.order_status, o.order_status) }}</span>
+      </div>
+
+      {% if o.delivery_address %}
+        <div style="margin-top:8px; font-size:0.9rem;"><strong>Address:</strong> {{ o.delivery_address }}</div>
+      {% endif %}
+      {% if o.delivery_phone %}
+        <div style="margin-top:3px; font-size:0.88rem;"><strong>Phone:</strong> <a href="tel:{{ o.delivery_phone }}">{{ o.delivery_phone }}</a></div>
+      {% endif %}
+      {% if o.order_notes %}
+        <div class="muted" style="margin-top:3px; font-size:0.84rem;">Notes: {{ o.order_notes }}</div>
+      {% endif %}
+      {% if o.delivery_lat is not none and o.delivery_lng is not none %}
+        <div class="muted" style="margin-top:4px; font-size:0.8rem;">
+          Doorstep pin: {{ "%.5f"|format(o.delivery_lat) }}, {{ "%.5f"|format(o.delivery_lng) }}
+          · <a href="https://www.openstreetmap.org/?mlat={{ o.delivery_lat }}&mlon={{ o.delivery_lng }}#map=17/{{ o.delivery_lat }}/{{ o.delivery_lng }}" target="_blank" rel="noopener noreferrer">Open in OpenStreetMap</a>
+        </div>
+      {% endif %}
+
+      <div class="rider-actions">
+        {% if o.order_status != 'out_for_delivery' %}
+          <form method="post" action="{{ url_for('rider_start_delivery', bill_id=o.id) }}" style="margin:0; flex:1 1 130px;">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <button type="submit" style="width:100%;">Start delivery</button>
+          </form>
+        {% else %}
+          <button
+            type="button"
+            class="btn-secondary"
+            data-rider-share="1"
+            data-order-id="{{ o.id }}"
+            data-url="{{ url_for('rider_update_location', bill_id=o.id) }}"
+            aria-pressed="false"
+          >Share live location</button>
+          <form method="post" action="{{ url_for('rider_mark_delivered', bill_id=o.id) }}" style="margin:0; flex:1 1 130px;" data-stop-rider-sharing="1" data-confirm="Mark Order #{{ o.id }} as Delivered and stop sharing location?">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <button type="submit" style="width:100%; background:#1b6b3a;">Delivered</button>
+          </form>
+        {% endif %}
+      </div>
+      <div id="rider-loc-status-{{ o.id }}" class="muted" style="margin-top:8px; font-size:0.82rem;" role="status" aria-live="polite">
+        {% if o.order_status == 'out_for_delivery' %}
+          {% if o.rider_last_updated_at %}
+            Last GPS sent: {{ o.rider_last_updated_at[:16]|replace('T', ' ') }}
+          {% else %}
+            Live GPS not started yet. Tap "Share live location" to allow GPS updates every 10s.
+          {% endif %}
+        {% else %}
+          Tap "Start delivery" when leaving the bakery.
+        {% endif %}
+      </div>
+    </article>
+  {% endfor %}
+{% else %}
+  <div class="card empty">No deliveries assigned to you right now. Check back soon!</div>
+{% endif %}
+
+{% if completed_orders %}
+  <h2 style="font-size:1rem; margin:20px 0 8px;">Recently Delivered</h2>
+  <div class="card" style="padding:8px 14px;">
+    {% for o in completed_orders %}
+      <div style="display:flex; justify-content:space-between; align-items:center; padding:8px 0; border-bottom:1px solid #efebe4; font-size:0.88rem; gap:8px;">
+        <div>
+          <strong>Order #{{ o.id }}</strong> · {{ o.customer_name or 'Customer' }}
+          <div class="muted" style="font-size:0.78rem;">{{ (o.delivered_at or o.day)[:16]|replace('T', ' ') }}</div>
+        </div>
+        <span class="badge ok">Delivered</span>
+      </div>
+    {% endfor %}
+  </div>
+{% endif %}
+
+<script src="{{ url_for('static', filename='tracking.js') }}"></script>
+<script nonce="{{ csp_nonce }}">
+document.addEventListener("DOMContentLoaded", () => {
+  if (window.SaranyaTracking) {
+    window.SaranyaTracking.initRiderSharing({{ csrf_token|tojson }});
+  }
+});
+</script>
+{% endblock %}

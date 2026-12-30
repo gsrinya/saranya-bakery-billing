@@ -72,6 +72,8 @@
     <form method="post" class="form-stack" id="checkout-form">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <input type="hidden" name="idempotency_key" value="{{ idempotency_key }}">
+      <input type="hidden" name="delivery_lat" id="delivery_lat" value="">
+      <input type="hidden" name="delivery_lng" id="delivery_lng" value="">
 
       <label class="field">
         Fulfillment Option
@@ -95,8 +97,8 @@
             </div>
             <div style="display:flex; flex-wrap:wrap; gap:6px;">
               {% for a in saved_addresses %}
-                <button type="button" class="addr-action-btn" data-pick-addr="{{ a.address_text }}{% if a.landmark %} ({{ a.landmark }}){% endif %}" data-pick-phone="{{ a.phone or '' }}">
-                  {{ a.label }}{% if a.is_default %} ★{% endif %}
+                <button type="button" class="addr-action-btn" data-pick-addr="{{ a.address_text }}{% if a.landmark %} ({{ a.landmark }}){% endif %}" data-pick-phone="{{ a.phone or '' }}" data-pick-lat="{{ a.lat if a.lat is not none else '' }}" data-pick-lng="{{ a.lng if a.lng is not none else '' }}">
+                  {{ a.label }}{% if a.is_default %} ★{% endif %}{% if a.lat is not none and a.lng is not none %} 📍{% endif %}
                 </button>
               {% endfor %}
             </div>
@@ -176,11 +178,15 @@
   sync();
   const addrInput = document.getElementById("delivery_address");
   const phoneInput = document.getElementById("delivery_phone");
+  const latInput = document.getElementById("delivery_lat");
+  const lngInput = document.getElementById("delivery_lng");
   document.addEventListener("click", (e) => {
     const pBtn = e.target.closest("[data-pick-addr]");
     if (!pBtn) return;
     if (addrInput) addrInput.value = pBtn.dataset.pickAddr || "";
     if (phoneInput && pBtn.dataset.pickPhone) phoneInput.value = pBtn.dataset.pickPhone;
+    if (latInput) latInput.value = pBtn.dataset.pickLat || "";
+    if (lngInput) lngInput.value = pBtn.dataset.pickLng || "";
   });
   const preChk = document.getElementById("is_preorder");
   const preWrap = document.getElementById("preorder-wrap");

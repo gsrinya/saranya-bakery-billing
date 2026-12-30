@@ -1,6 +1,10 @@
 {% extends "base.html" %}
+{% from "_account_shell.html" import acct_sidebar with context %}
 {% block title %}My Wishlist — {{ bakery_name }}{% endblock %}
 {% block body %}
+<div class="acct-shell">
+{{ acct_sidebar('wishlist') }}
+<div class="acct-content">
 <div class="page-head">
   <div>
     <h1>My Wishlist</h1>
@@ -80,4 +84,6 @@
   <a href="{{ url_for('shop') }}" class="btn">Browse Menu</a>
 </div>
 {% endif %}
+</div>
+</div>
 {% endblock %}

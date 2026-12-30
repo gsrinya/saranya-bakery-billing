@@ -1,0 +1,371 @@
+/* ============================================================
+ * SARANYA BAKERY — Order Animations, Maps & Delivery Tracking
+ * Warm brown, cream & indigo palette; respects reduced motion.
+ * ============================================================ */
+
+/* Order status badges */
+.badge-st-new { background: #eef1fb; color: #382e70; border: 1px solid #c9c3ea; }
+.badge-st-accepted { background: #e8f1fb; color: #1d4e89; border: 1px solid #b5d0f0; }
+.badge-st-preparing { background: #fff6e0; color: #8c5a00; border: 1px solid #edd28f; }
+.badge-st-ready { background: #edf7f0; color: #1f6b3a; border: 1px solid #a8d8b7; }
+.badge-st-out_for_delivery { background: #fef1e6; color: #9a3f07; border: 1px solid #f5c39c; }
+.badge-st-delivered { background: #e7f6ec; color: #1b6b3a; border: 1px solid #8fd0a6; }
+.badge-st-cancelled { background: #fdeceb; color: #b3261e; border: 1px solid #f0c0bc; }
+
+/* Multi-step tracking timeline */
+.trk-timeline {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+  margin: 14px 0 16px;
+  padding: 12px 10px;
+  background: #fffaf3;
+  border: 1px solid #e6dac8;
+  border-radius: 12px;
+}
+.trk-step {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 5px;
+  position: relative;
+  font-size: 0.72rem;
+  color: #7c6f63;
+  font-weight: 600;
+  line-height: 1.2;
+}
+.trk-dot {
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  border: 2px solid #d5c7b5;
+  background: #fff;
+  color: #7c6f63;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.75rem;
+  font-weight: 800;
+}
+.trk-step.done {
+  color: #1b6b3a;
+}
+.trk-step.done .trk-dot {
+  background: #1b6b3a;
+  border-color: #1b6b3a;
+  color: #fff;
+}
+.trk-step.current {
+  color: #3b2318;
+  font-weight: 800;
+}
+.trk-step.current .trk-dot {
+  background: #4b3f8f;
+  border-color: #4b3f8f;
+  color: #fff;
+  box-shadow: 0 0 0 4px rgba(75, 63, 143, 0.16);
+}
+@media (max-width: 480px) {
+  .trk-timeline {
+    padding: 10px 6px;
+    gap: 3px;
+  }
+  .trk-step {
+    font-size: 0.65rem;
+  }
+  .trk-dot {
+    width: 22px;
+    height: 22px;
+    font-size: 0.68rem;
+  }
+}
+
+/* Leaflet map container (always keep attribution visible & below modals) */
+.sb-map-wrap {
+  position: relative;
+  z-index: 1;
+  border: 1px solid #d8cab6;
+  border-radius: 12px;
+  overflow: hidden;
+  background: #f3ece1;
+  margin-top: 8px;
+}
+.sb-map {
+  width: 100%;
+  height: 260px;
+  z-index: 1;
+}
+.sb-map.sb-map-lg {
+  height: 310px;
+}
+.sb-map-status {
+  padding: 9px 12px;
+  background: #fffdf9;
+  border-top: 1px solid #e7dfd3;
+  font-size: 0.82rem;
+  color: #4a3f35;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+}
+.sb-live-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+.sb-live-pill.is-live {
+  background: #e7f6ec;
+  color: #1b6b3a;
+}
+.sb-live-pill.is-stale {
+  background: #fff6e0;
+  color: #8c5a00;
+}
+.sb-live-pill.is-off {
+  background: #f1ede6;
+  color: #5c5146;
+}
+.sb-map-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: 0.78rem;
+  color: var(--muted);
+  margin-top: 6px;
+}
+.sb-pin-dot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  margin-right: 4px;
+  vertical-align: middle;
+}
+.sb-custom-marker {
+  background: transparent;
+  border: 0;
+}
+.sb-marker-chip {
+  width: 30px;
+  height: 30px;
+  border-radius: 999px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.9rem;
+  font-weight: 800;
+  color: #fff;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.25);
+  border: 2px solid #fff;
+}
+.sb-marker-bakery { background: #5f3419; }
+.sb-marker-home { background: #4b3f8f; }
+.sb-marker-rider { background: #1b6b3a; }
+
+/* Clearly labelled Demo Mode banner */
+.demo-banner {
+  background: #fff4d6;
+  border: 2px solid #e0a326;
+  color: #5e3b00;
+  border-radius: 12px;
+  padding: 12px 14px;
+  margin-bottom: 14px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.demo-badge {
+  display: inline-block;
+  background: #b45309;
+  color: #fff;
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  padding: 3px 8px;
+  border-radius: 6px;
+  margin-right: 6px;
+}
+
+/* Rider Dashboard Cards */
+.rider-hero {
+  background: linear-gradient(155deg, #21573b 0%, #1b6b3a 100%);
+  color: #fff;
+  border-radius: 14px;
+  padding: 16px 18px;
+  margin-bottom: 14px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.rider-hero h1 { margin: 0; font-size: 1.25rem; color: #fff; }
+.rider-card {
+  background: #fff;
+  border: 1.5px solid var(--border);
+  border-radius: 14px;
+  padding: 15px;
+  margin-bottom: 12px;
+}
+.rider-card.is-active {
+  border-color: #1b6b3a;
+  background: #f9fefb;
+}
+.rider-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+.rider-actions button,
+.rider-actions .btn {
+  flex: 1 1 130px;
+  min-height: 44px;
+}
+
+/* Order Placed & Order Delivered Animations */
+.sb-anim-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  background: rgba(35, 22, 15, 0.56);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  opacity: 1;
+  transition: opacity 0.35s ease;
+}
+.sb-anim-overlay.is-hidden {
+  display: none !important;
+}
+.sb-anim-overlay.is-fading {
+  opacity: 0;
+  pointer-events: none;
+}
+.sb-anim-card {
+  position: relative;
+  width: 100%;
+  max-width: 340px;
+  background: #fffdf9;
+  border: 2px solid #e2d4c0;
+  border-radius: 20px;
+  padding: 26px 22px 22px;
+  text-align: center;
+  box-shadow: 0 20px 50px rgba(35, 22, 15, 0.28);
+  animation: sbAnimPop 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.sb-anim-close {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  width: 34px;
+  height: 34px;
+  border-radius: 999px;
+  border: 1px solid #dfd2c0;
+  background: #fff;
+  color: #3b2318;
+  font-size: 1.1rem;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+.sb-anim-close:hover { background: #f5ede2; }
+.sb-anim-title {
+  margin: 12px 0 6px;
+  font-size: 1.32rem;
+  color: #3b2318;
+}
+.sb-anim-sub {
+  margin: 0 0 14px;
+  font-size: 0.9rem;
+  color: #5c5146;
+}
+.sb-anim-svg {
+  width: 132px;
+  height: 120px;
+  display: block;
+  margin: 0 auto;
+  overflow: visible;
+}
+
+/* Bakery box lid close & tick draw */
+.sb-box-lid {
+  transform-box: fill-box;
+  transform-origin: center bottom;
+  animation: sbLidClose 0.65s ease-out both;
+}
+.sb-tick-circle {
+  stroke-dasharray: 120;
+  stroke-dashoffset: 120;
+  animation: sbStrokeDraw 0.35s ease-out 0.1s forwards;
+}
+.sb-tick-path {
+  stroke-dasharray: 48;
+  stroke-dashoffset: 48;
+  animation: sbStrokeDraw 0.28s ease-out 0.22s forwards;
+}
+.sb-confetti-piece {
+  animation: sbConfettiFloat 1.5s ease-out both;
+}
+.sb-confetti-piece:nth-child(2n) { animation-delay: 0.12s; }
+.sb-confetti-piece:nth-child(3n) { animation-delay: 0.22s; }
+
+@keyframes sbAnimPop {
+  0% { opacity: 0; transform: scale(0.88) translateY(14px); }
+  100% { opacity: 1; transform: scale(1) translateY(0); }
+}
+@keyframes sbLidClose {
+  0% { transform: translateY(-18px) rotate(-10deg); opacity: 0.7; }
+  65% { transform: translateY(2px) rotate(1deg); opacity: 1; }
+  100% { transform: translateY(0) rotate(0deg); opacity: 1; }
+}
+@keyframes sbStrokeDraw {
+  to { stroke-dashoffset: 0; }
+}
+@keyframes sbConfettiFloat {
+  0% { opacity: 0; transform: translateY(12px) scale(0.5); }
+  35% { opacity: 1; transform: translateY(-14px) scale(1.05); }
+  100% { opacity: 0; transform: translateY(-28px) scale(0.9); }
+}
+
+/* Respect device reduced-motion preference */
+@media (prefers-reduced-motion: reduce) {
+  .sb-anim-overlay,
+  .sb-anim-card,
+  .sb-box-lid,
+  .sb-tick-circle,
+  .sb-tick-path,
+  .sb-confetti-piece {
+    animation: none !important;
+    transition: none !important;
+  }
+  .sb-tick-circle,
+  .sb-tick-path {
+    stroke-dashoffset: 0 !important;
+  }
+  .sb-confetti-piece {
+    opacity: 0.85;
+  }
+}
+
+@media print {
+  .sb-anim-overlay,
+  .sb-map-wrap,
+  .sb-map-legend {
+    display: none !important;
+  }
+}

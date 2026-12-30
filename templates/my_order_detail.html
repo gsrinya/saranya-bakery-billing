@@ -1,7 +1,11 @@
 {% extends "base.html" %}
+{% from "_account_shell.html" import acct_sidebar with context %}
 {% block title %}Order #{{ bill.id }} — {{ bakery_name }}{% endblock %}
 {% block body %}
-<div class="actions no-print" style="max-width:620px; margin:0 auto 14px; justify-content:space-between;">
+<div class="acct-shell">
+{{ acct_sidebar('orders') }}
+<div class="acct-content">
+<div class="actions no-print" style="margin:0 0 14px; justify-content:space-between;">
   <a href="{{ url_for('my_orders') }}" class="btn btn-secondary btn-sm">&larr; My orders</a>
   <div class="actions">
     <a href="{{ url_for('download_customer_bill', bill_id=bill.id) }}" class="btn btn-sm">Download bill</a>
@@ -9,7 +13,9 @@
   </div>
 </div>
 
-<article class="card receipt" style="max-width:620px;">
+<div class="order-detail-layout">
+<div>
+<article class="card receipt" style="margin-bottom:14px;">
   <div class="receipt-head">
     <h1>{{ bakery_name }}</h1>
     <div class="receipt-caption">{{ bakery_caption }}</div>
@@ -18,26 +24,6 @@
       <div class="void-stamp">CANCELLED</div>
     {% endif %}
   </div>
-
-  {% if bill.order_source == 'online' %}
-    {% set steps = ('new', 'preparing', 'ready', 'delivered') %}
-    {% if bill.order_status == 'cancelled' %}
-      <div class="flash error" style="font-size:0.9rem;">
-        Order cancelled{% if bill.cancelled_by == 'customer' %} by you{% elif bill.cancelled_by == 'owner' %} by the bakery{% endif %}{% if bill.void_reason %}: {{ bill.void_reason }}{% endif %}.
-      </div>
-    {% else %}
-      {% set cur_idx = steps.index(bill.order_status) if bill.order_status in steps else 0 %}
-      <div class="timeline" aria-label="Order status progress">
-        {% for st in steps %}
-          {% set idx = loop.index0 %}
-          <span class="tl-step {{ 'done' if idx < cur_idx else 'current' if idx == cur_idx else '' }}">
-            {{ order_status_labels[st] }}
-          </span>
-          {% if not loop.last %}<span class="tl-arrow" aria-hidden="true">&rarr;</span>{% endif %}
-        {% endfor %}
-      </div>
-    {% endif %}
-  {% endif %}
 
   <div class="receipt-meta">
     <span><strong>Order #:</strong> {{ bill.id }}</span>
@@ -164,7 +150,7 @@
   <div class="receipt-foot">Thank you for ordering from {{ bakery_name }}!</div>
 </article>
 
-<div class="card no-print" style="max-width:620px; margin:14px auto 0; display:flex; flex-wrap:wrap; gap:10px; align-items:center; justify-content:space-between;">
+<div class="card no-print" style="margin:14px 0 0; display:flex; flex-wrap:wrap; gap:10px; align-items:center; justify-content:space-between;">
   <form method="post" action="{{ url_for('customer_reorder', bill_id=bill.id) }}" style="margin:0;">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <button type="submit" class="btn-sm">Reorder these items</button>
@@ -175,7 +161,7 @@
 </div>
 
 {% if can_rate %}
-<div class="card no-print" style="max-width:620px; margin:14px auto 0;">
+<div class="card no-print" style="margin:14px 0 0;">
   <strong>{{ 'Update your rating' if rating else 'Rate this order' }}</strong>
   <form method="post" action="{{ url_for('rate_customer_order', bill_id=bill.id) }}" style="margin-top:8px;">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -197,7 +183,7 @@
 {% endif %}
 
 {% if can_cancel_order %}
-<div class="card no-print" style="max-width:620px; margin:14px auto 0;">
+<div class="card no-print" style="margin:14px 0 0;">
   <strong>Need to cancel?</strong>
   <p class="muted" style="font-size:0.86rem; margin:4px 0 10px;">
     You can cancel online before preparation starts. Stock will be restored immediately{% if bill.payment_status == 'paid' %}, and your refund of {{ bill.total | inr }} will be marked pending for manual processing{% endif %}.
@@ -212,11 +198,111 @@
   </form>
 </div>
 {% elif bill.order_source == 'online' and bill.status == 'active' and bill.order_status in ('preparing', 'ready') %}
-<div class="card no-print" style="max-width:620px; margin:14px auto 0; background:#f8f9fb;">
+<div class="card no-print" style="margin:14px 0 0; background:#f8f9fb;">
   <div class="muted" style="font-size:0.86rem;">
     Preparation has already started, so this order can no longer be cancelled online. Please contact the bakery if you need help.
   </div>
 </div>
+{% endif %}
+</div>
+
+{% if bill.order_source == 'online' %}
+<aside class="card order-tracking-panel no-print" style="margin-bottom:0;" aria-label="Order tracking">
+  <h2 style="margin-top:0; font-size:1.08rem;">Order Status &amp; Tracking</h2>
+  {% if bill.order_status == 'cancelled' %}
+    <div class="flash error" style="font-size:0.9rem; margin-bottom:0;">
+      Order cancelled{% if bill.cancelled_by == 'customer' %} by you{% elif bill.cancelled_by == 'owner' %} by the bakery{% endif %}{% if bill.void_reason %}: {{ bill.void_reason }}{% endif %}.
+    </div>
+  {% else %}
+    {% set cur_idx = tracking_steps.index(bill.order_status) if bill.order_status in tracking_steps else 0 %}
+    <div class="trk-timeline" aria-label="Order status progress">
+      {% for st in tracking_steps %}
+        {% set idx = loop.index0 %}
+        <div class="trk-step {{ 'done' if idx < cur_idx else 'current' if idx == cur_idx else '' }}">
+          <span class="trk-dot">{{ '✓' if idx < cur_idx else (idx + 1) }}</span>
+          <span>{{ order_status_labels.get(st, st) }}</span>
+        </div>
+      {% endfor %}
+    </div>
+  {% endif %}
+
+  {% if bill.fulfillment_type == 'delivery' and bill.status == 'active' and bill.order_status != 'cancelled' %}
+    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:4px;">
+      <strong style="font-size:0.92rem;">Delivery Map</strong>
+      <span class="sb-live-pill {{ 'is-live' if bill.order_status == 'out_for_delivery' and bill.tracking_active else 'is-off' }}" id="trk-pill">
+        {{ 'Waiting for GPS' if bill.order_status == 'out_for_delivery' and bill.tracking_active else order_status_labels.get(bill.order_status, bill.order_status) }}
+      </span>
+    </div>
+    {% if show_tracking_map %}
+      <div class="sb-map-wrap">
+        <div id="order-track-map" class="sb-map" aria-label="Live delivery tracking map"></div>
+        <div class="sb-map-status">
+          <span id="trk-msg">Status: {{ order_status_labels.get(bill.order_status, bill.order_status) }}</span>
+          <span id="trk-time" class="muted">{% if bill.rider_last_updated_at %}Last update: {{ bill.rider_last_updated_at[:16]|replace('T', ' ') }}{% else %}No GPS update yet{% endif %}</span>
+        </div>
+      </div>
+      <div class="sb-map-legend">
+        {% if bakery_location.lat is not none %}<span><span class="sb-pin-dot" style="background:#5f3419;"></span>Bakery</span>{% endif %}
+        {% if bill.delivery_lat is not none %}<span><span class="sb-pin-dot" style="background:#4b3f8f;"></span>Your Doorstep</span>{% endif %}
+        {% if bill.order_status == 'out_for_delivery' %}<span><span class="sb-pin-dot" style="background:#1b6b3a;"></span>Rider (live every 10s when shared)</span>{% endif %}
+      </div>
+    {% else %}
+      <div class="flash info" style="font-size:0.84rem; margin:6px 0 0;">
+        Status: <strong>{{ order_status_labels.get(bill.order_status, bill.order_status) }}</strong>.
+        {% if bill.rider_last_updated_at %}
+          Last GPS update: {{ bill.rider_last_updated_at[:16]|replace('T', ' ') }}.
+        {% else %}
+          Location map pins are not set yet — save a doorstep pin in <a href="{{ url_for('customer_addresses') }}">Saved Addresses</a> for map tracking.
+        {% endif %}
+      </div>
+    {% endif %}
+    {% if bill.rider_name and bill.order_status == 'out_for_delivery' %}
+      <div class="muted" style="font-size:0.82rem; margin-top:6px;">
+        Delivery partner: <strong>{{ bill.rider_name }}</strong>{% if bill.rider_phone %} · <a href="tel:{{ bill.rider_phone }}">{{ bill.rider_phone }}</a>{% endif %}
+      </div>
+    {% endif %}
+  {% endif %}
+</aside>
+{% endif %}
+</div>
+</div>
+</div>
+
+{% include "_order_animations.html" %}
+
+{% if show_tracking_map %}
+<link rel="stylesheet" href="{{ url_for('static', filename='vendor/leaflet/leaflet.css') }}">
+<script src="{{ url_for('static', filename='vendor/leaflet/leaflet.js') }}"></script>
+{% endif %}
+<script src="{{ url_for('static', filename='tracking.js') }}"></script>
+{% if show_tracking_map %}
+<script nonce="{{ csp_nonce }}">
+document.addEventListener("DOMContentLoaded", () => {
+  if (window.SaranyaTracking) {
+    window.SaranyaTracking.initOrderTracker({
+      mapId: "order-track-map",
+      pillId: "trk-pill",
+      msgId: "trk-msg",
+      timeId: "trk-time",
+      pollUrl: {{ url_for('order_tracking_status', bill_id=bill.id)|tojson }},
+      initial: {
+        order_status: {{ bill.order_status|tojson }},
+        status_label: {{ order_status_labels.get(bill.order_status, bill.order_status)|tojson }},
+        tracking_active: {{ (bill.order_status == 'out_for_delivery' and bill.tracking_active and bill.status == 'active')|tojson }},
+        location_available: {{ (bill.order_status == 'out_for_delivery' and bill.tracking_active and bill.rider_last_lat is not none and bill.rider_last_lng is not none)|tojson }},
+        rider_name: {{ bill.rider_name|tojson }},
+        bakery: {{ bakery_location|tojson }},
+        doorstep: { lat: {{ bill.delivery_lat|tojson }}, lng: {{ bill.delivery_lng|tojson }} },
+        rider: {
+          lat: {{ (bill.rider_last_lat if bill.order_status == 'out_for_delivery' and bill.tracking_active else none)|tojson }},
+          lng: {{ (bill.rider_last_lng if bill.order_status == 'out_for_delivery' and bill.tracking_active else none)|tojson }},
+          updated_at: {{ bill.rider_last_updated_at|tojson }}
+        }
+      }
+    });
+  }
+});
+</script>
 {% endif %}
 
 {% if can_pay_razorpay and razorpay_ready %}

@@ -1,0 +1,96 @@
+{% extends "base.html" %}
+{% block title %}Delivery Riders — {{ bakery_name }}{% endblock %}
+{% block body %}
+<div class="page-head">
+  <div>
+    <h1>Delivery Riders</h1>
+    <div class="muted">Create and manage rider accounts. Riders can sign in on the Rider tab of the login page.</div>
+  </div>
+  <div class="actions">
+    <a href="{{ url_for('admin_orders') }}" class="btn btn-secondary btn-sm">&larr; Online Orders</a>
+    <a href="{{ url_for('settings_page') }}" class="btn btn-secondary btn-sm">Bakery Map Pin</a>
+  </div>
+</div>
+
+<div class="card" style="max-width:680px;">
+  <h2 style="margin-top:0; font-size:1.1rem;">Add Delivery Rider</h2>
+  <form method="post" class="form-stack">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <div class="form-grid">
+      <label class="field">
+        Full Name
+        <input type="text" name="display_name" maxlength="80" minlength="2" required placeholder="e.g. Karthik Kumar">
+      </label>
+      <label class="field">
+        Username (for login)
+        <input type="text" name="username" maxlength="40" minlength="3" required placeholder="e.g. rider_karthik">
+      </label>
+    </div>
+    <div class="form-grid">
+      <label class="field">
+        Phone Number (optional)
+        <input type="tel" name="phone" placeholder="10-digit mobile number">
+      </label>
+      <label class="field">
+        Temporary Password
+        <input type="password" name="password" minlength="6" required placeholder="At least 6 characters">
+      </label>
+    </div>
+    <button type="submit" class="mobile-full">Create Rider Account</button>
+  </form>
+</div>
+
+<div class="card">
+  <h2 style="margin-top:0; font-size:1.1rem;">Rider Accounts ({{ riders|length }})</h2>
+  {% if riders %}
+    <div class="table-wrap">
+      <table class="responsive">
+        <thead>
+          <tr>
+            <th>Rider</th>
+            <th>Username</th>
+            <th>Phone</th>
+            <th>Status</th>
+            <th>Deliveries</th>
+            <th>Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for r in riders %}
+          <tr>
+            <td data-label="Rider"><strong>{{ r.display_name or r.username }}</strong></td>
+            <td data-label="Username"><code>{{ r.username }}</code></td>
+            <td data-label="Phone">{{ r.phone or '—' }}</td>
+            <td data-label="Status">
+              {% if r.is_active %}
+                <span class="badge ok">Active</span>
+              {% else %}
+                <span class="badge">Inactive</span>
+              {% endif %}
+            </td>
+            <td data-label="Deliveries">
+              {{ r.active_deliveries or 0 }} active · {{ r.completed_deliveries or 0 }} done
+            </td>
+            <td data-label="Actions" class="stack-mobile">
+              <div class="actions" style="gap:6px; flex-wrap:wrap;">
+                <form method="post" action="{{ url_for('toggle_rider_active', rider_id=r.id) }}" class="inline-form">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                  <button type="submit" class="btn-secondary btn-sm">{{ 'Deactivate' if r.is_active else 'Activate' }}</button>
+                </form>
+                <form method="post" action="{{ url_for('reset_rider_password', rider_id=r.id) }}" class="inline-form" style="gap:4px;">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                  <input type="password" name="new_password" minlength="6" required placeholder="New password" style="width:125px; min-height:34px; padding:4px 8px;">
+                  <button type="submit" class="btn-sm">Reset PW</button>
+                </form>
+              </div>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <div class="empty">No rider accounts yet. Add your first delivery rider above.</div>
+  {% endif %}
+</div>
+{% endblock %}

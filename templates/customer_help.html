@@ -1,6 +1,10 @@
 {% extends "base.html" %}
+{% from "_account_shell.html" import acct_sidebar with context %}
 {% block title %}Help &amp; Support — {{ bakery_name }}{% endblock %}
 {% block body %}
+<div class="acct-shell">
+{{ acct_sidebar('help') }}
+<div class="acct-content">
 <div class="page-head">
   <h1>Help &amp; Support</h1>
   <a href="{{ url_for('customer_account') }}" class="btn btn-secondary btn-sm">&larr; My Account</a>
@@ -39,5 +43,7 @@
     <a href="{{ url_for('my_orders') }}" class="btn btn-secondary btn-sm">My Orders</a>
     <a href="{{ url_for('my_orders', filter='refunds') }}" class="btn btn-secondary btn-sm">Check Refunds</a>
   </div>
+</div>
+</div>
 </div>
 {% endblock %}

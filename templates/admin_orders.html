@@ -7,6 +7,7 @@
     <div class="muted">Manage pickup and delivery orders from New through Delivered or Cancelled.</div>
   </div>
   <div class="actions">
+    <a href="{{ url_for('admin_riders') }}" class="btn btn-secondary btn-sm">Riders ({{ riders|length }})</a>
     <a href="{{ url_for('bills') }}" class="btn btn-secondary btn-sm">All Bills</a>
     <a href="{{ url_for('billing') }}" class="btn btn-sm">+ In-store Bill</a>
   </div>
@@ -14,12 +15,20 @@
 
 <div class="kpi-grid">
   <a href="{{ url_for('admin_orders', status='new') }}" class="kpi" style="text-decoration:none; color:inherit;">
-    <div class="kpi-label">New</div>
+    <div class="kpi-label">Placed</div>
     <div class="kpi-val">{{ status_counts.new }}</div>
+  </a>
+  <a href="{{ url_for('admin_orders', status='accepted') }}" class="kpi" style="text-decoration:none; color:inherit;">
+    <div class="kpi-label">Accepted</div>
+    <div class="kpi-val">{{ status_counts.accepted }}</div>
   </a>
   <a href="{{ url_for('admin_orders', status='preparing') }}" class="kpi" style="text-decoration:none; color:inherit;">
     <div class="kpi-label">Preparing</div>
     <div class="kpi-val">{{ status_counts.preparing }}</div>
+  </a>
+  <a href="{{ url_for('admin_orders', status='out_for_delivery') }}" class="kpi" style="text-decoration:none; color:inherit;">
+    <div class="kpi-label">Out for delivery</div>
+    <div class="kpi-val">{{ status_counts.out_for_delivery }}</div>
   </a>
   <a href="{{ url_for('admin_orders', status='ready') }}" class="kpi" style="text-decoration:none; color:inherit;">
     <div class="kpi-label">Ready</div>
@@ -40,7 +49,7 @@
     Status
     <select name="status">
       <option value="all" {{ 'selected' if status_filter == 'all' }}>All statuses</option>
-      {% for st in ('new', 'preparing', 'ready', 'delivered', 'cancelled') %}
+      {% for st in ('new', 'accepted', 'preparing', 'ready', 'out_for_delivery', 'delivered', 'cancelled') %}
         <option value="{{ st }}" {{ 'selected' if status_filter == st }}>{{ order_status_labels[st] }}</option>
       {% endfor %}
     </select>
@@ -146,6 +155,21 @@
           </td>
           <td data-label="Status">
             <span class="badge badge-st-{{ o.order_status }}">{{ order_status_labels.get(o.order_status, o.order_status) }}</span>
+            {% if o.fulfillment_type == 'delivery' and o.status == 'active' and o.order_status not in ('delivered', 'cancelled') %}
+              <form method="post" action="{{ url_for('assign_order_rider', bill_id=o.id) }}" style="margin-top:5px; display:flex; gap:4px; align-items:center; flex-wrap:wrap;">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <input type="hidden" name="next" value="{{ request.full_path.rstrip('?') }}">
+                <select name="rider_id" aria-label="Assign rider for order {{ o.id }}" style="font-size:0.74rem; padding:3px 6px; min-height:28px; max-width:130px;">
+                  <option value="">No rider</option>
+                  {% for r in riders %}
+                    <option value="{{ r.id }}" {{ 'selected' if o.rider_id == r.id }}>{{ r.display_name }}</option>
+                  {% endfor %}
+                </select>
+                <button type="submit" class="btn-secondary btn-sm" style="padding:3px 8px; min-height:28px; font-size:0.72rem;">Set</button>
+              </form>
+            {% elif o.rider_name %}
+              <div class="muted" style="font-size:0.74rem; margin-top:3px;">Rider: {{ o.rider_name }}</div>
+            {% endif %}
           </td>
           <td data-label="Total" class="num">
             {% if o.status == 'voided' %}

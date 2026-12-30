@@ -1,6 +1,10 @@
 {% extends "base.html" %}
+{% from "_account_shell.html" import acct_sidebar with context %}
 {% block title %}My Account — {{ bakery_name }}{% endblock %}
 {% block body %}
+<div class="acct-shell">
+{{ acct_sidebar('account') }}
+<div class="acct-content">
 <section class="acct-hero">
   <div class="acct-hero-top">
     <div>
@@ -54,8 +58,8 @@
 </div>
 {% endif %}
 
-<!-- 2x2 Quick Cards -->
-<div class="acct-quick-grid" role="navigation" aria-label="Account shortcuts">
+<!-- 2x2 Quick Cards (mobile view) -->
+<div class="acct-quick-grid acct-mobile-only" role="navigation" aria-label="Account shortcuts">
   <a href="{{ url_for('my_orders') }}" class="acct-quick-card">
     <span class="acct-quick-icon" aria-hidden="true">
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"/><path d="M3 6h18"/><path d="M16 10a4 4 0 0 1-8 0"/></svg>
@@ -94,8 +98,8 @@
   </a>
 </div>
 
-<!-- Account Menu List -->
-<div class="acct-list" role="navigation" aria-label="Account settings">
+<!-- Account Menu List (mobile view) -->
+<div class="acct-list acct-mobile-only" role="navigation" aria-label="Account settings">
   <a href="{{ url_for('customer_addresses') }}" class="acct-list-row">
     <span class="acct-row-icon" aria-hidden="true">
       <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 10c0 7-9 13-9 13S3 17 3 10a9 9 0 1 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
@@ -219,6 +223,8 @@
   {% if customer.birthday_label %}
     <div class="muted" style="font-size:0.85rem; margin-top:8px;">Saved birthday: <strong>{{ customer.birthday_label }}</strong></div>
   {% endif %}
+</div>
+</div>
 </div>
 
 <script nonce="{{ csp_nonce }}">

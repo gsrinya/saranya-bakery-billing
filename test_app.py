@@ -1809,7 +1809,7 @@ def test_stage2_admin_orders_transitions_cancel_and_payment_guards(auth_client):
         page="/admin/orders",
         follow_redirects=True,
     )
-    assert b"cannot move from New to Delivered" in bad_jump.data
+    assert b"cannot move from Placed to Delivered" in bad_jump.data
 
     # Valid workflow on Order A: new -> preparing -> ready -> delivered
     for st in ("preparing", "ready", "delivered"):
@@ -2017,7 +2017,7 @@ def test_stage3_guest_cart_checkout_tamper_star_and_download(auth_client):
     assert "Platform fee" in placed_html and "₹5.00" in placed_html
     assert "Star Pista ₹20" not in placed_html
     assert "Cash on pickup" in placed_html
-    assert "New" in placed_html
+    assert "Placed" in placed_html
 
     # Duplicate submit with same idempotency_key does NOT create a second bill or double-deduct stock
     con = sqlite3.connect(app.config["DB"])
@@ -4675,3 +4675,432 @@ def test_mobile_customer_panel_all_5_stages(auth_client):
     reord_html = reord.data.decode("utf-8")
     assert "Added 2 items" in reord_html and "Masala Bun" in reord_html
     assert "Butter Croissant" in reord_html
+
+
+def test_order_animations_and_delivery_tracking(auth_client):
+    owner_c, app = auth_client
+    db_path = app.config["DB"]
+
+    # 1) Owner sets bakery location pin on /settings
+    bad_loc = post_with_csrf(
+        owner_c,
+        "/settings",
+        {"form_kind": "bakery_location", "bakery_lat": "999", "bakery_lng": "82.24"},
+        page="/settings",
+        follow_redirects=True,
+    )
+    assert b"valid latitude" in bad_loc.data
+
+    ok_loc = post_with_csrf(
+        owner_c,
+        "/settings",
+        {
+            "form_kind": "bakery_location",
+            "bakery_address_label": "Saranya Bakery Main",
+            "bakery_lat": "16.989100",
+            "bakery_lng": "82.247500",
+        },
+        page="/settings",
+        follow_redirects=True,
+    )
+    assert b"Bakery location saved" in ok_loc.data
+    assert "tile.openstreetmap.org" in owner_c.get("/settings").headers.get("Content-Security-Policy", "")
+
+    # Seed product
+    post_with_csrf(
+        owner_c,
+        "/products",
+        {"name": "Honey Cake", "cost": "25", "price": "60", "stock": "20", "dietary_type": "egg"},
+    )
+    con = sqlite3.connect(db_path)
+    pid = con.execute("SELECT id FROM products WHERE name='Honey Cake'").fetchone()[0]
+    con.close()
+
+    # Register two customers
+    ca = app.test_client()
+    ca.post(
+        "/customer/register",
+        data={
+            "csrf_token": get_csrf(ca, "/customer/register"),
+            "name": "Priya Track",
+            "email": "priya.track@example.com",
+            "phone": "9888800111",
+            "password": "trackpass123",
+            "confirm_password": "trackpass123",
+        },
+    )
+    cb = app.test_client()
+    cb.post(
+        "/customer/register",
+        data={
+            "csrf_token": get_csrf(cb, "/customer/register"),
+            "name": "Other Track",
+            "email": "other.track@example.com",
+            "phone": "9888800222",
+            "password": "trackpass456",
+            "confirm_password": "trackpass456",
+        },
+    )
+
+    # 2) Customer saves doorstep pin on /customer/addresses
+    post_with_csrf(
+        ca,
+        "/customer/addresses",
+        {
+            "label": "Home",
+            "address_text": "Plot 12, Sample Colony, Kakinada 533001",
+            "landmark": "Near Park",
+            "phone": "9888800111",
+            "lat": "16.995500",
+            "lng": "82.253300",
+            "is_default": "1",
+        },
+        page="/customer/addresses",
+        follow_redirects=True,
+    )
+
+    # 3) Customer places delivery order with doorstep pin -> Order Placed animation plays ONCE
+    post_with_csrf(ca, "/cart/add", {"product_id": str(pid), "qty": "2"}, page="/shop")
+    placed = post_with_csrf(
+        ca,
+        "/checkout",
+        {
+            "idempotency_key": "track-idem-1",
+            "fulfillment_type": "delivery",
+            "payment_method": "razorpay",
+            "delivery_phone": "9888800111",
+            "delivery_address": "Plot 12, Sample Colony, Kakinada 533001 (Near Park)",
+            "delivery_lat": "16.995500",
+            "delivery_lng": "82.253300",
+        },
+        page="/checkout",
+        follow_redirects=True,
+    )
+    placed_html = placed.data.decode("utf-8")
+    assert 'id="anim-placed"' in placed_html
+    assert "Order Placed!" in placed_html
+    assert 'id="order-track-map"' in placed_html
+    assert "vendor/leaflet/leaflet.js" in placed_html
+
+    con = sqlite3.connect(db_path)
+    bill_id, dlat, dlng = con.execute(
+        "SELECT id, delivery_lat, delivery_lng FROM bills WHERE idempotency_key='track-idem-1'"
+    ).fetchone()
+    addr_id = con.execute("SELECT id FROM customer_addresses WHERE label='Home'").fetchone()[0]
+    con.close()
+    assert abs(dlat - 16.9955) < 1e-5 and abs(dlng - 82.2533) < 1e-5
+
+    # Reload does NOT replay Order Placed animation
+    reload_html = ca.get(f"/my-orders/{bill_id}").data.decode("utf-8")
+    assert 'id="anim-placed"' not in reload_html
+
+    # Editing saved address pin does NOT change old bill's doorstep pin
+    post_with_csrf(
+        ca,
+        f"/customer/addresses/{addr_id}/edit",
+        {
+            "label": "Home",
+            "address_text": "New House 99, Other Street, Kakinada 533002",
+            "lat": "17.010000",
+            "lng": "82.300000",
+            "is_default": "1",
+        },
+        page=f"/customer/addresses/{addr_id}/edit",
+        follow_redirects=True,
+    )
+    con = sqlite3.connect(db_path)
+    old_lat, old_lng = con.execute("SELECT delivery_lat, delivery_lng FROM bills WHERE id=?", (bill_id,)).fetchone()
+    con.close()
+    assert abs(old_lat - 16.9955) < 1e-5 and abs(old_lng - 82.2533) < 1e-5
+
+    # 4) Owner creates two riders & assigns rider1 to bill_id
+    post_with_csrf(
+        owner_c,
+        "/admin/riders",
+        {"display_name": "Karthik Rider", "username": "rider1", "phone": "9000099111", "password": "riderpassword1"},
+        page="/admin/riders",
+        follow_redirects=True,
+    )
+    post_with_csrf(
+        owner_c,
+        "/admin/riders",
+        {"display_name": "Ravi Rider", "username": "rider2", "phone": "9000099222", "password": "riderpassword2"},
+        page="/admin/riders",
+        follow_redirects=True,
+    )
+    con = sqlite3.connect(db_path)
+    r1_id = con.execute("SELECT id FROM users WHERE username='rider1'").fetchone()[0]
+    con.close()
+
+    # Move status: new -> accepted -> preparing & assign rider1
+    post_with_csrf(owner_c, f"/admin/orders/{bill_id}/status", {"new_status": "accepted"}, page="/admin/orders")
+    post_with_csrf(owner_c, f"/admin/orders/{bill_id}/status", {"new_status": "preparing"}, page="/admin/orders")
+    post_with_csrf(owner_c, f"/admin/orders/{bill_id}/assign-rider", {"rider_id": str(r1_id)}, page="/admin/orders")
+
+    # Rider1 signs in on /login (even if wrong tab selected, DB role wins!)
+    r1 = app.test_client()
+    r1_login = r1.post(
+        "/login",
+        data={
+            "csrf_token": get_csrf(r1, "/login"),
+            "card": "customer",
+            "identifier": "rider1",
+            "password": "riderpassword1",
+        },
+        follow_redirects=True,
+    )
+    assert b"Delivery Dashboard" in r1_login.data
+    assert f"Order #{bill_id}".encode("utf-8") in r1_login.data
+
+    # Rider1 is redirected safely away from owner/customer pages
+    assert r1.get("/billing", follow_redirects=False).status_code == 302
+    assert r1.get("/my-orders", follow_redirects=False).status_code == 302
+
+    # Rider2 sees NO orders and cannot start or post GPS for bill_id
+    r2 = app.test_client()
+    r2.post(
+        "/login",
+        data={"csrf_token": get_csrf(r2, "/login"), "card": "rider", "identifier": "rider2", "password": "riderpassword2"},
+        follow_redirects=True,
+    )
+    assert f"Order #{bill_id}".encode("utf-8") not in r2.get("/rider").data
+    assert r2.post(f"/rider/orders/{bill_id}/start", data={"csrf_token": get_csrf(r2, "/rider")}).status_code == 403
+
+    # Before Start delivery, GPS update returns 409
+    r1_csrf = get_csrf(r1, "/rider")
+    pre_gps = r1.post(
+        f"/api/rider/orders/{bill_id}/location",
+        json={"lat": 16.991, "lng": 82.249},
+        headers={"X-CSRF-Token": r1_csrf},
+    )
+    assert pre_gps.status_code == 409
+
+    # 5) Rider1 starts delivery -> out_for_delivery + tracking_active=1
+    started = post_with_csrf(r1, f"/rider/orders/{bill_id}/start", {}, page="/rider", follow_redirects=True)
+    assert b"Out for delivery" in started.data
+
+    # Invalid GPS coordinates rejected (400)
+    bad_gps = r1.post(
+        f"/api/rider/orders/{bill_id}/location",
+        json={"lat": 999, "lng": 82.249},
+        headers={"X-CSRF-Token": get_csrf(r1, "/rider")},
+    )
+    assert bad_gps.status_code == 400
+
+    # Other rider / customer / owner rejected (403)
+    assert r2.post(
+        f"/api/rider/orders/{bill_id}/location",
+        json={"lat": 16.992, "lng": 82.250},
+        headers={"X-CSRF-Token": get_csrf(r2, "/rider")},
+    ).status_code == 403
+    assert ca.post(
+        f"/api/rider/orders/{bill_id}/location",
+        json={"lat": 16.992, "lng": 82.250},
+        headers={"X-CSRF-Token": get_csrf(ca, f"/my-orders/{bill_id}")},
+    ).status_code == 403
+
+    # Valid GPS update succeeds
+    good_gps = r1.post(
+        f"/api/rider/orders/{bill_id}/location",
+        json={"lat": 16.9925, "lng": 82.2505},
+        headers={"X-CSRF-Token": get_csrf(r1, "/rider")},
+    )
+    assert good_gps.status_code == 200 and good_gps.get_json()["ok"] is True
+
+    # Tracking read access: customer A, owner, assigned rider => 200; customer B => 403; anon => 401
+    trk_a = ca.get(f"/api/orders/{bill_id}/tracking")
+    assert trk_a.status_code == 200
+    tdata = trk_a.get_json()
+    assert tdata["tracking_active"] is True and tdata["location_available"] is True
+    assert abs(tdata["rider"]["lat"] - 16.9925) < 1e-5
+    assert owner_c.get(f"/api/orders/{bill_id}/tracking").status_code == 200
+    assert r1.get(f"/api/orders/{bill_id}/tracking").status_code == 200
+    assert cb.get(f"/api/orders/{bill_id}/tracking").status_code == 403
+    assert r2.get(f"/api/orders/{bill_id}/tracking").status_code == 403
+    assert app.test_client().get(f"/api/orders/{bill_id}/tracking").status_code == 401
+
+    # Stale GPS (>45s) reports location_available=False honestly
+    con = sqlite3.connect(db_path)
+    with con:
+        old_ts = (date.today() - timedelta(days=1)).isoformat() + "T10:00:00"
+        con.execute("UPDATE bills SET rider_last_updated_at=? WHERE id=?", (old_ts, bill_id))
+    con.close()
+    stale = ca.get(f"/api/orders/{bill_id}/tracking").get_json()
+    assert stale["location_available"] is False and stale["rider"]["updated_at"] == old_ts
+
+    # 6) Rider1 marks Delivered -> tracking stops, GPS rejected (409)
+    deliv = post_with_csrf(r1, f"/rider/orders/{bill_id}/deliver", {}, page="/rider", follow_redirects=True)
+    assert b"Live location sharing stopped" in deliv.data
+    after_gps = r1.post(
+        f"/api/rider/orders/{bill_id}/location",
+        json={"lat": 16.995, "lng": 82.253},
+        headers={"X-CSRF-Token": get_csrf(r1, "/rider")},
+    )
+    assert after_gps.status_code == 409
+    after_trk = ca.get(f"/api/orders/{bill_id}/tracking").get_json()
+    assert after_trk["tracking_active"] is False and after_trk["rider"]["lat"] is None
+
+    # 7) "Order delivered" celebration plays ONCE ever for customer
+    first_deliv_view = ca.get(f"/my-orders/{bill_id}").data.decode("utf-8")
+    assert 'id="anim-delivered"' in first_deliv_view and "Order Delivered!" in first_deliv_view
+    second_deliv_view = ca.get(f"/my-orders/{bill_id}").data.decode("utf-8")
+    assert 'id="anim-delivered"' not in second_deliv_view
+
+    # 8) Deactivated rider cannot log in
+    post_with_csrf(owner_c, f"/admin/riders/{r1_id}/toggle", {}, page="/admin/riders")
+    r1_new = app.test_client()
+    blocked = r1_new.post(
+        "/login",
+        data={"csrf_token": get_csrf(r1_new, "/login"), "card": "rider", "identifier": "rider1", "password": "riderpassword1"},
+    )
+    assert blocked.status_code == 403 and b"deactivated" in blocked.data
+
+    # 9) Demo mode page is public, clearly labelled, and allows OSM tiles in CSP
+    demo_resp = app.test_client().get("/demo-tracking")
+    assert demo_resp.status_code == 200
+    demo_html = demo_resp.data.decode("utf-8")
+    assert "Demo Mode" in demo_html and "Simulated rider" in demo_html
+    assert 'id="demo-map"' in demo_html and "vendor/leaflet/leaflet.js" in demo_html
+    assert "tile.openstreetmap.org" in demo_resp.headers.get("Content-Security-Policy", "")
+
+
+def test_legacy_db_migration_widens_roles_and_statuses(tmp_path):
+    legacy_db = tmp_path / "legacy.db"
+    con = sqlite3.connect(legacy_db)
+    con.executescript(
+        """
+        CREATE TABLE users (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            username TEXT UNIQUE COLLATE NOCASE NOT NULL,
+            password_hash TEXT NOT NULL,
+            role TEXT NOT NULL DEFAULT 'owner' CHECK (role IN ('owner', 'customer')),
+            email TEXT COLLATE NOCASE,
+            customer_id INTEGER,
+            created_at TEXT NOT NULL
+        );
+        CREATE TABLE bills (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            day TEXT NOT NULL,
+            subtotal REAL NOT NULL,
+            discount_type TEXT NOT NULL CHECK (discount_type IN ('percent', 'flat')),
+            discount_value REAL NOT NULL,
+            discount_amount REAL NOT NULL,
+            taxable_amount REAL NOT NULL,
+            tax_percent REAL NOT NULL,
+            tax_amount REAL NOT NULL,
+            total REAL NOT NULL,
+            order_status TEXT NOT NULL DEFAULT 'delivered' CHECK (order_status IN ('new', 'preparing', 'ready', 'delivered', 'cancelled')),
+            created_at TEXT NOT NULL
+        );
+        INSERT INTO users (username, password_hash, role, created_at) VALUES ('oldowner', 'hash', 'owner', '2026-01-01T00:00:00');
+        INSERT INTO bills (day, subtotal, discount_type, discount_value, discount_amount, taxable_amount, tax_percent, tax_amount, total, order_status, created_at)
+        VALUES ('2026-01-01', 100, 'flat', 0, 0, 100, 0, 0, 100, 'new', '2026-01-01T00:00:00');
+        """
+    )
+    con.commit()
+    con.close()
+
+    app = create_app()
+    app.config["TESTING"] = True
+    app.config["DB"] = str(legacy_db)
+    c = app.test_client()
+    assert c.get("/demo-tracking").status_code == 200
+
+    con = sqlite3.connect(legacy_db)
+    assert con.execute("SELECT username FROM users WHERE id=1").fetchone()[0] == "oldowner"
+    con.execute("INSERT INTO users (username, password_hash, role, created_at) VALUES ('newrider', 'h', 'rider', '2026-12-29T00:00:00')")
+    con.execute("UPDATE bills SET order_status='out_for_delivery', tracking_active=1 WHERE id=1")
+    con.commit()
+    assert con.execute("SELECT order_status, tracking_active FROM bills WHERE id=1").fetchone() == ("out_for_delivery", 1)
+    con.close()
+
+
+def test_desktop_customer_panel_features(auth_client):
+    owner_c, app = auth_client
+    db_path = app.config["DB"]
+
+    post_with_csrf(
+        owner_c,
+        "/products",
+        {"name": "Butter Croissant", "cost": "22", "price": "55", "stock": "12", "dietary_type": "egg"},
+    )
+    con = sqlite3.connect(db_path)
+    pid = con.execute("SELECT id FROM products WHERE name='Butter Croissant'").fetchone()[0]
+    con.close()
+
+    ca = app.test_client()
+    ca.post(
+        "/customer/register",
+        data={
+            "csrf_token": get_csrf(ca, "/customer/register"),
+            "name": "Kavya Desktop",
+            "email": "kavya.desk@example.com",
+            "phone": "9888877766",
+            "password": "deskpassword1",
+            "confirm_password": "deskpassword1",
+        },
+    )
+    post_with_csrf(
+        ca,
+        "/customer/addresses",
+        {
+            "label": "Home",
+            "address_text": "18 Sample Avenue, Kakinada 533001",
+            "phone": "9888877766",
+            "is_default": "1",
+        },
+        page="/customer/addresses",
+    )
+    post_with_csrf(ca, "/cart/add", {"product_id": str(pid), "qty": "2"}, page="/shop")
+
+    # 1) Desktop top bar present on customer pages & absent on owner pages
+    home_html = ca.get("/").data.decode("utf-8")
+    assert "Skip to main content" in home_html and 'id="main-content"' in home_html
+    assert 'class="dt-topbar no-print"' in home_html
+    assert "Deliver to Home" in home_html
+    assert 'title="Wishlist"' in home_html and 'aria-label="Wishlist"' in home_html
+    assert 'title="My Account"' in home_html and 'aria-label="My Account"' in home_html
+    assert 'title="Cart"' in home_html and 'id="dt-cart-badge">2</span>' in home_html
+    assert "dt-topbar" not in owner_c.get("/billing").data.decode("utf-8")
+
+    # 2) Responsive product grid & Cart sticky side panel
+    shop_html = ca.get("/shop").data.decode("utf-8")
+    assert 'class="shop-prod-grid"' in shop_html
+    assert "₹22.00" not in shop_html  # cost never leaked
+    cart_html = ca.get("/cart").data.decode("utf-8")
+    assert 'class="cart-layout"' in cart_html and "cart-summary-panel" in cart_html
+
+    # 3) Shared My Account sidebar on every account section
+    for path in (
+        "/customer/account",
+        "/my-orders",
+        "/customer/addresses",
+        "/wishlist",
+        "/customer/reminders",
+        "/customer/payments",
+        "/customer/help",
+    ):
+        html = ca.get(path).data.decode("utf-8")
+        assert 'class="acct-sidebar no-print"' in html, f"Missing sidebar on {path}"
+        assert 'class="acct-side-head"' in html and "Kavya Desktop" in html, f"Missing sidebar profile header on {path}"
+        for lbl in ("Orders", "Addresses", "Wishlist", "Coupons", "Loyalty Badge", "Reminders", "Help", "Logout"):
+            assert lbl in html, f"Missing {lbl} in sidebar on {path}"
+
+    assert "addr-layout" in ca.get("/customer/addresses").data.decode("utf-8")
+
+    # 4) Place order & verify wider order-detail + tracking panel + orders-grid
+    placed = post_with_csrf(
+        ca,
+        "/checkout",
+        {
+            "idempotency_key": "desk-idem-1",
+            "fulfillment_type": "pickup",
+            "payment_method": "cash_on_pickup",
+            "delivery_phone": "9888877766",
+        },
+        page="/checkout",
+        follow_redirects=True,
+    )
+    od_html = placed.data.decode("utf-8")
+    assert "order-detail-layout" in od_html and "order-tracking-panel" in od_html
+    assert "orders-grid" in ca.get("/my-orders").data.decode("utf-8")

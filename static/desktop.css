@@ -1,0 +1,572 @@
+/* ============================================================
+ * SARANYA BAKERY — Desktop Customer Panel & Responsive Layouts
+ * Uses same data, routes, and warm brown / cream / indigo theme.
+ * Mobile (<=768px) keeps compact header + fixed bottom nav bar.
+ * ============================================================ */
+
+/* Accessible keyboard skip link */
+.skip-link {
+  position: absolute;
+  left: -9999px;
+  top: 8px;
+  z-index: 200;
+  background: #3b2318;
+  color: #fff8ee;
+  padding: 10px 16px;
+  border-radius: 10px;
+  font-weight: 700;
+  text-decoration: none;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.25);
+}
+.skip-link:focus {
+  left: 12px;
+  outline: 3px solid #eab234;
+  outline-offset: 2px;
+}
+
+/* Default visibility: desktop customer top bar hidden on mobile */
+.dt-topbar {
+  display: none;
+}
+
+/* Focus rings across customer controls for crisp keyboard navigation */
+.dt-topbar a:focus-visible,
+.dt-topbar button:focus-visible,
+.dt-search-input:focus-visible,
+.acct-side-link:focus-visible,
+.acct-side-logout:focus-visible {
+  outline: 2.5px solid #f9d468;
+  outline-offset: 2px;
+}
+.acct-side-link:focus-visible,
+.acct-side-logout:focus-visible {
+  outline-color: #4b3f8f;
+}
+
+/* Responsive product grid (mobile 2 cols -> tablet 3 -> laptop 4-5) */
+.shop-prod-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+@media (min-width: 600px) {
+  .shop-prod-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 14px;
+  }
+}
+@media (min-width: 960px) {
+  .shop-prod-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 16px;
+  }
+}
+@media (min-width: 1260px) {
+  .shop-prod-grid {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+}
+
+/* Cart layout (stacked mobile -> side panel desktop) */
+.cart-layout {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 16px;
+  align-items: start;
+}
+.cart-layout > *,
+.acct-shell > *,
+.order-detail-layout > *,
+.addr-layout > * {
+  min-width: 0;
+}
+.cart-summary-panel .totals-box {
+  max-width: 100%;
+  margin: 0;
+}
+
+/* Orders history grid */
+.orders-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 12px;
+}
+
+/* Order detail & tracking layout */
+.order-detail-layout {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 16px;
+  align-items: start;
+}
+.order-detail-layout .receipt {
+  max-width: 100%;
+  margin: 0;
+}
+
+/* Addresses layout */
+.addr-layout {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 16px;
+  align-items: start;
+}
+.addr-cards-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 12px;
+}
+.addr-cards-grid .addr-card {
+  margin-bottom: 0;
+}
+
+/* My Account shell defaults (mobile stacks cleanly, sidebar hidden) */
+.acct-shell {
+  display: block;
+}
+.acct-sidebar {
+  display: none;
+}
+
+/* Narrow Desktop & Full Laptop Two-Row Customer Top Bar (>= 600px) */
+@media (min-width: 600px) {
+  body.has-dt-topbar header.topbar.mobile-cust-header,
+  body.has-dt-topbar .mobile-bottom-nav,
+  .mobile-bottom-nav {
+    display: none !important;
+  }
+  body.has-bottom-nav main {
+    padding-bottom: 48px;
+  }
+  body.has-bottom-nav .floating-cart-bar {
+    bottom: 16px;
+  }
+  body.has-bottom-nav .shop-toast {
+    bottom: 76px;
+  }
+  .dt-topbar {
+    display: block;
+    background: var(--brand, #4b3f8f);
+    color: #fff;
+    box-shadow: 0 3px 12px rgba(24, 18, 48, 0.14);
+    position: sticky;
+    top: 0;
+    z-index: 65;
+  }
+  .dt-row-top {
+    border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+  }
+  .dt-row-sub {
+    background: var(--brand-dark, #382e70);
+  }
+  .dt-nav-wrap {
+    max-width: 1320px;
+    margin: 0 auto;
+    padding: 8px 16px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .dt-top-inner {
+    justify-content: space-between;
+  }
+  .dt-sub-inner {
+    padding-top: 6px;
+    padding-bottom: 6px;
+    flex-wrap: wrap;
+    row-gap: 6px;
+  }
+  .dt-brand {
+    display: inline-flex;
+    flex-direction: column;
+    text-decoration: none;
+    color: #fff;
+    line-height: 1.05;
+    flex-shrink: 0;
+    border-radius: 6px;
+  }
+  .dt-brand-sub {
+    font-size: 0.56rem;
+    letter-spacing: 0.06em;
+    color: rgba(255, 255, 255, 0.78);
+    margin-top: 2px;
+    white-space: nowrap;
+  }
+  .dt-addr-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 5px 10px;
+    border-radius: 9px;
+    background: rgba(255, 255, 255, 0.1);
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    color: #fff;
+    text-decoration: none;
+    font-size: 0.78rem;
+    line-height: 1.2;
+    max-width: 175px;
+    flex-shrink: 0;
+  }
+  .dt-addr-pill:hover {
+    background: rgba(255, 255, 255, 0.2);
+  }
+  .dt-addr-pill-text {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+  .dt-addr-pill-label {
+    font-weight: 700;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .dt-addr-pill-sub {
+    font-size: 0.68rem;
+    color: rgba(255, 255, 255, 0.8);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .dt-search-form {
+    flex: 1 1 180px;
+    min-width: 150px;
+    max-width: 340px;
+    margin: 0 0 0 auto;
+    display: flex;
+    align-items: center;
+    background: #fffdf9;
+    border-radius: 9px;
+    padding: 0 5px 0 10px;
+    border: 1.5px solid transparent;
+    min-height: 36px;
+  }
+  .dt-search-form:focus-within {
+    border-color: #f9d468;
+    box-shadow: 0 0 0 3px rgba(249, 212, 104, 0.28);
+  }
+  .dt-search-input {
+    flex: 1;
+    min-width: 0;
+    border: 0 !important;
+    background: transparent !important;
+    box-shadow: none !important;
+    padding: 5px 6px !important;
+    font-size: 0.84rem;
+    color: #241913;
+    min-height: 32px;
+  }
+  .dt-search-btn {
+    border: 0;
+    background: transparent;
+    color: #4b3f8f;
+    width: 28px;
+    height: 28px;
+    min-height: 28px;
+    padding: 0;
+    border-radius: 6px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+  .dt-search-btn:hover {
+    background: #efeaf9;
+  }
+  .dt-links {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    flex-wrap: wrap;
+  }
+  .dt-link {
+    color: rgba(255, 255, 255, 0.92);
+    text-decoration: none;
+    font-size: 0.83rem;
+    font-weight: 600;
+    padding: 5px 9px;
+    border-radius: 7px;
+    white-space: nowrap;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .dt-link-icon {
+    padding: 5px 8px;
+  }
+  .dt-link:hover {
+    background: rgba(255, 255, 255, 0.14);
+    color: #fff;
+  }
+  .dt-link.active {
+    background: rgba(255, 255, 255, 0.22);
+    color: #fff;
+  }
+  .dt-icons {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-left: auto;
+    flex-shrink: 0;
+  }
+  .dt-icon-btn {
+    position: relative;
+    width: 38px;
+    height: 38px;
+    border-radius: 9px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: #fff;
+    text-decoration: none;
+    background: rgba(255, 255, 255, 0.12);
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    transition: background 0.15s ease;
+  }
+  .dt-icon-btn:hover {
+    background: rgba(255, 255, 255, 0.24);
+  }
+  .dt-icon-btn.active {
+    background: #fff8ee;
+    color: #3b2318;
+    border-color: #fff8ee;
+  }
+  .dt-cart-badge {
+    position: absolute;
+    top: -5px;
+    right: -5px;
+    min-width: 19px;
+    height: 19px;
+    padding: 0 5px;
+    border-radius: 999px;
+    background: #dc2626;
+    color: #fff;
+    font-size: 0.68rem;
+    font-weight: 800;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    line-height: 1;
+    border: 2px solid var(--brand, #4b3f8f);
+  }
+  .dt-cart-badge.is-empty {
+    display: none;
+  }
+  .dt-notif-dot {
+    position: absolute;
+    top: 5px;
+    right: 5px;
+    width: 8px;
+    height: 8px;
+    border-radius: 999px;
+    background: #facc15;
+    border: 1.5px solid var(--brand, #4b3f8f);
+  }
+  .dt-login-btn,
+  .dt-logout-btn {
+    padding: 7px 14px;
+    border-radius: 9px;
+    font-size: 0.84rem;
+    font-weight: 700;
+    text-decoration: none;
+    white-space: nowrap;
+    min-height: 38px;
+    display: inline-flex;
+    align-items: center;
+    cursor: pointer;
+  }
+  .dt-login-btn {
+    background: #fff8ee;
+    color: #3b2318;
+    border: 1px solid #fff8ee;
+  }
+  .dt-login-btn:hover {
+    background: #f5e6d2;
+  }
+  .dt-logout-btn {
+    background: rgba(255, 255, 255, 0.14);
+    color: #fff;
+    border: 1px solid rgba(255, 255, 255, 0.32);
+  }
+  .dt-logout-btn:hover {
+    background: rgba(255, 255, 255, 0.26);
+  }
+
+  /* Narrow desktop tuning (600px - 860px): keep zero overflow & tidy spacing */
+  @media (max-width: 860px) {
+    .dt-nav-wrap {
+      padding-left: 12px;
+      padding-right: 12px;
+      gap: 6px;
+    }
+    .dt-search-form {
+      flex: 1 1 100%;
+      max-width: none;
+      margin-left: 0;
+    }
+  }
+
+  /* Hide duplicate search/address bars inside page content on desktop */
+  .desktop-hide-search {
+    display: none !important;
+  }
+}
+
+/* Wide desktop layouts (>= 960px) */
+@media (min-width: 960px) {
+  body.has-dt-topbar main {
+    max-width: 1320px;
+    padding: 20px 22px 48px;
+  }
+  body.has-dt-topbar .home-addr-bar {
+    display: none;
+  }
+
+  /* My Account side menu + content panel */
+  .acct-shell {
+    display: grid;
+    grid-template-columns: 260px minmax(0, 1fr);
+    gap: 20px;
+    align-items: start;
+  }
+  .acct-sidebar {
+    display: block;
+    position: sticky;
+    top: 76px;
+    background: #fff;
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    overflow: hidden;
+    box-shadow: var(--shadow);
+  }
+  .acct-side-head {
+    background: linear-gradient(155deg, #4a2d1e 0%, #3b2318 70%, #2d1a11 100%);
+    color: #fff8ee;
+    padding: 16px;
+  }
+  .acct-side-name {
+    font-weight: 800;
+    font-size: 1rem;
+    line-height: 1.25;
+  }
+  .acct-side-phone {
+    font-size: 0.78rem;
+    color: rgba(255, 248, 238, 0.8);
+    margin-top: 2px;
+  }
+  .acct-side-nav {
+    display: flex;
+    flex-direction: column;
+    padding: 8px;
+    gap: 2px;
+  }
+  .acct-side-link,
+  .acct-side-logout {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 12px;
+    border-radius: 9px;
+    text-decoration: none;
+    color: var(--ink);
+    font-size: 0.9rem;
+    font-weight: 600;
+    border: 0;
+    background: transparent;
+    width: 100%;
+    text-align: left;
+    font-family: inherit;
+    cursor: pointer;
+    min-height: 42px;
+  }
+  .acct-side-link:hover {
+    background: #f5ede2;
+    color: #3b2318;
+  }
+  .acct-side-link.active {
+    background: #eef1fb;
+    color: #382e70;
+    font-weight: 700;
+  }
+  .acct-side-link svg,
+  .acct-side-logout svg {
+    width: 17px;
+    height: 17px;
+    flex-shrink: 0;
+  }
+  .acct-side-sep {
+    height: 1px;
+    background: #ece5da;
+    margin: 6px 8px;
+  }
+  .acct-side-logout {
+    color: #b3261e;
+  }
+  .acct-side-logout:hover {
+    background: #fdeceb;
+  }
+  /* Hide duplicate mobile vertical list & quick grid inside My Account on desktop */
+  .acct-shell .acct-mobile-only {
+    display: none;
+  }
+
+  /* Cart side panel */
+  .cart-layout {
+    grid-template-columns: minmax(0, 1fr) 360px;
+    gap: 20px;
+  }
+  .cart-summary-panel {
+    position: sticky;
+    top: 78px;
+  }
+
+  /* Order history 2-column grid */
+  .orders-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+  }
+
+  /* Order detail & tracking side-by-side */
+  .order-detail-layout {
+    grid-template-columns: minmax(0, 1.08fr) minmax(340px, 0.92fr);
+    gap: 20px;
+  }
+  .order-tracking-panel {
+    position: sticky;
+    top: 78px;
+  }
+  .order-tracking-panel .sb-map {
+    height: 330px;
+  }
+
+  /* Saved Addresses side-by-side */
+  .addr-layout {
+    grid-template-columns: minmax(0, 1.1fr) minmax(340px, 0.9fr);
+    gap: 20px;
+  }
+  .addr-add-panel {
+    position: sticky;
+    top: 78px;
+  }
+}
+
+@media (min-width: 1180px) {
+  .addr-cards-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media print {
+  .dt-topbar,
+  .acct-sidebar,
+  .skip-link {
+    display: none !important;
+  }
+  .acct-shell,
+  .cart-layout,
+  .order-detail-layout,
+  .addr-layout {
+    display: block !important;
+  }
+}

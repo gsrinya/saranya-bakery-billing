@@ -9,7 +9,46 @@
   </div>
 </div>
 
-<!-- 1. Festive Theme & Animations -->
+<!-- 1. Bakery Location (for Delivery Tracking Map) -->
+<div class="card" style="max-width: 720px;">
+  <h2 style="margin-top:0;">Bakery Location Pin</h2>
+  <p class="muted" style="margin-top:-4px;">
+    Tap the map to place the bakery's pickup pin. Customers see this on their delivery tracking map alongside their doorstep pin and live rider position.
+  </p>
+  <form method="post" class="form-stack">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="form_kind" value="bakery_location">
+    <label class="field">
+      Bakery Label / Short Address
+      <input type="text" name="bakery_address_label" maxlength="240" value="{{ settings.bakery_address_label or '' }}" placeholder="e.g. Saranya Bakery, Main Road">
+    </label>
+    <div class="sb-map-wrap">
+      <div id="bakery-pin-map" class="sb-map" aria-label="Bakery location map"></div>
+      <div class="sb-map-status">
+        <span id="bakery-pin-status">Tap the map to place the bakery pin.</span>
+        <div class="actions" style="gap:6px;">
+          <button type="button" id="bakery-pin-geo" class="btn-secondary btn-sm">Use my location</button>
+          <button type="button" id="bakery-pin-clear" class="btn-secondary btn-sm">Clear pin</button>
+        </div>
+      </div>
+    </div>
+    <div class="form-grid">
+      <label class="field">
+        Latitude
+        <input type="number" step="0.000001" min="-90" max="90" name="bakery_lat" id="bakery_lat" value="{{ settings.bakery_lat if settings.bakery_lat is not none else '' }}" placeholder="16.989100">
+      </label>
+      <label class="field">
+        Longitude
+        <input type="number" step="0.000001" min="-180" max="180" name="bakery_lng" id="bakery_lng" value="{{ settings.bakery_lng if settings.bakery_lng is not none else '' }}" placeholder="82.247500">
+      </label>
+    </div>
+    <div class="actions">
+      <button type="submit">Save bakery location</button>
+    </div>
+  </form>
+</div>
+
+<!-- 2. Festive Theme & Animations -->
 <div class="card" style="max-width: 720px;">
   <h2 style="margin-top:0;">Festive Themes &amp; Animations</h2>
   <p class="muted" style="margin-top:-4px;">
@@ -165,4 +204,28 @@
     <li style="margin-top:6px;"><span class="badge badge-regular">Online order fees</span> — Platform fee <strong>{{ (settings.platform_fee if settings.platform_fee is not none else 5)|inr }}</strong> (online orders only), delivery fee <strong>{{ (settings.delivery_fee if settings.delivery_fee is not none else 30)|inr }}</strong>, free delivery on orders of <strong>{{ (settings.free_delivery_min if settings.free_delivery_min is not none else 499)|inr }}+</strong>. In-store bills stay ₹0.</li>
   </ul>
 </div>
+
+<link rel="stylesheet" href="{{ url_for('static', filename='vendor/leaflet/leaflet.css') }}">
+<script src="{{ url_for('static', filename='vendor/leaflet/leaflet.js') }}"></script>
+<script src="{{ url_for('static', filename='tracking.js') }}"></script>
+<script nonce="{{ csp_nonce }}">
+document.addEventListener("DOMContentLoaded", () => {
+  if (window.SaranyaTracking) {
+    window.SaranyaTracking.initPinPicker({
+      mapId: "bakery-pin-map",
+      latInputId: "bakery_lat",
+      lngInputId: "bakery_lng",
+      statusId: "bakery-pin-status",
+      geoBtnId: "bakery-pin-geo",
+      clearBtnId: "bakery-pin-clear",
+      defaultLat: {{ (settings.bakery_lat if settings.bakery_lat is not none else 16.9891)|tojson }},
+      defaultLng: {{ (settings.bakery_lng if settings.bakery_lng is not none else 82.2475)|tojson }},
+      emoji: "B",
+      markerClass: "sb-marker-bakery",
+      label: "Bakery location",
+      emptyText: "Tap the map to place the bakery pin.",
+    });
+  }
+});
+</script>
 {% endblock %}

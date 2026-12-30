@@ -6,6 +6,8 @@
   <title>{% block title %}{{ bakery_name }}{% endblock %}</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='festivals.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='customer.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='tracking.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='desktop.css') }}">
   <style>
     :root {
       --ink: #1f2233;
@@ -958,7 +960,9 @@
     }
   </style>
 </head>
-<body class="{{ 'theme-' ~ active_theme.key if active_theme }}{{ ' has-bottom-nav' if (not is_owner and request.endpoint in ('home', 'shop', 'cart_view', 'checkout', 'wishlist_view', 'bulk_orders', 'events_page', 'my_orders', 'my_order_detail', 'customer_account', 'customer_addresses', 'edit_customer_address', 'customer_payments', 'customer_help', 'customer_reminders', 'change_password')) }}">
+{% set show_cust_chrome = (not is_owner and not is_rider and request.endpoint in ('home', 'shop', 'cart_view', 'checkout', 'wishlist_view', 'bulk_orders', 'events_page', 'my_orders', 'my_order_detail', 'customer_account', 'customer_addresses', 'edit_customer_address', 'customer_payments', 'customer_help', 'customer_reminders', 'demo_tracking', 'change_password')) %}
+<body class="{{ 'theme-' ~ active_theme.key if active_theme }}{{ ' has-bottom-nav has-dt-topbar' if show_cust_chrome }}">
+  <a href="#main-content" class="skip-link">Skip to main content</a>
   {% from "_brand_logo.html" import saranya_wordmark %}
   <!-- Shared Version C SVG gradients (keeps every wordmark instance tiny & crisp) -->
   <svg width="0" height="0" style="position:absolute; pointer-events:none;" aria-hidden="true">
@@ -998,6 +1002,7 @@
         <a href="{{ url_for('billing') }}" class="{{ 'active' if request.endpoint == 'billing' }}">Billing</a>
         <a href="{{ url_for('bills') }}" class="{{ 'active' if request.endpoint in ('bills', 'view_bill') }}">Bills</a>
         <a href="{{ url_for('admin_orders') }}" class="{{ 'active' if request.endpoint == 'admin_orders' }}">Online{% if new_online_order_count %}<span class="nav-pill" aria-label="{{ new_online_order_count }} new">{{ new_online_order_count }}</span>{% endif %}</a>
+        <a href="{{ url_for('admin_riders') }}" class="{{ 'active' if request.endpoint == 'admin_riders' }}">Riders</a>
         <a href="{{ url_for('admin_bulk') }}" class="{{ 'active' if request.endpoint == 'admin_bulk' }}">Bulk{% if pending_bulk_count %}<span class="nav-pill" aria-label="{{ pending_bulk_count }} pending">{{ pending_bulk_count }}</span>{% endif %}</a>
         <a href="{{ url_for('customers') }}" class="{{ 'active' if request.endpoint in ('customers', 'customer_detail', 'edit_customer') }}">Customers</a>
         <a href="{{ url_for('products') }}" class="{{ 'active' if request.endpoint in ('products', 'edit_product') }}">Products</a>
@@ -1017,8 +1022,24 @@
       </div>
     </div>
   </header>
-  {% elif is_customer %}
+  {% elif is_rider %}
   <header class="topbar">
+    <div class="nav-wrap">
+      <div class="brand-group">
+        <a href="{{ url_for('rider_dashboard') }}" class="brand" aria-label="{{ bakery_name }}">{{ saranya_wordmark('dark', show_bakery=true, size_class='header-wm') }}</a>
+        <span class="brand-caption">DELIVERY RIDER</span>
+      </div>
+      <div class="nav-user">
+        <strong class="user-link" style="color:#fff;">{{ current_display_name }}</strong>
+        <form method="post" action="{{ url_for('logout') }}" class="logout-form">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <button type="submit" class="btn-logout">Log out</button>
+        </form>
+      </div>
+    </div>
+  </header>
+  {% elif is_customer %}
+  <header class="topbar mobile-cust-header">
     <div class="nav-wrap">
       <div class="brand-group">
         <a href="{{ url_for('home') }}" class="brand" aria-label="{{ bakery_name }}">{{ saranya_wordmark('dark', show_bakery=true, size_class='header-wm') }}</a>
@@ -1043,8 +1064,8 @@
       </div>
     </div>
   </header>
-  {% elif request.endpoint in ('home', 'shop', 'cart_view', 'bulk_orders', 'events_page', 'handle_http_error') or request.endpoint is none %}
-  <header class="topbar">
+  {% elif request.endpoint in ('home', 'shop', 'cart_view', 'bulk_orders', 'events_page', 'demo_tracking', 'handle_http_error') or request.endpoint is none %}
+  <header class="topbar mobile-cust-header">
     <div class="nav-wrap">
       <div class="brand-group">
         <a href="{{ url_for('home') }}" class="brand" aria-label="{{ bakery_name }}">{{ saranya_wordmark('dark', show_bakery=true, size_class='header-wm') }}</a>
@@ -1059,6 +1080,106 @@
       </nav>
       <div class="nav-user">
         <a href="{{ url_for('login') }}" class="btn-logout" style="text-decoration:none;">Login</a>
+      </div>
+    </div>
+  </header>
+  {% endif %}
+
+  {% if show_cust_chrome %}
+  <header class="dt-topbar no-print" aria-label="Desktop navigation">
+    <!-- Row 1: Saranya logo (left) + Account icon, Cart icon w/ count, Login/Logout (right) -->
+    <div class="dt-row-top">
+      <div class="dt-nav-wrap dt-top-inner">
+        <a href="{{ url_for('home') }}" class="dt-brand" aria-label="{{ bakery_name }} — Home">
+          {{ saranya_wordmark('dark', show_bakery=true, size_class='header-wm') }}
+          <span class="dt-brand-sub">{{ bakery_caption }}</span>
+        </a>
+
+        <div class="dt-icons">
+          <a
+            href="{{ url_for('customer_account') if is_customer else url_for('customer_login', next=url_for('customer_account')) }}"
+            class="dt-icon-btn {{ 'active' if request.endpoint in ('customer_account', 'customer_addresses', 'edit_customer_address', 'customer_payments', 'customer_help', 'customer_reminders', 'change_password') }}"
+            title="My Account"
+            aria-label="My Account"
+          >
+            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="8" r="4"/><path d="M4 20a8 8 0 0 1 16 0"/>
+            </svg>
+            {% if unread_notif_count %}<span class="dt-notif-dot" aria-hidden="true"></span>{% endif %}
+          </a>
+
+          <a
+            href="{{ url_for('cart_view') }}"
+            class="dt-icon-btn {{ 'active' if request.endpoint in ('cart_view', 'checkout') }}"
+            title="Cart"
+            aria-label="Cart ({{ cart_count or 0 }} items)"
+            id="dt-cart-link"
+          >
+            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="9" cy="20" r="1.5"/><circle cx="18" cy="20" r="1.5"/>
+              <path d="M2.5 4H5l2.4 10.2a2 2 0 0 0 2 1.5h7.8a2 2 0 0 0 2-1.6L21 7H6"/>
+            </svg>
+            <span class="dt-cart-badge {{ 'is-empty' if not cart_count }}" id="dt-cart-badge">{{ cart_count or 0 }}</span>
+          </a>
+
+          {% if is_customer %}
+            <form method="post" action="{{ url_for('logout') }}" class="logout-form" style="margin:0;">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <button type="submit" class="dt-logout-btn">Log out</button>
+            </form>
+          {% else %}
+            <a href="{{ url_for('login') }}" class="dt-login-btn">Login</a>
+          {% endif %}
+        </div>
+      </div>
+    </div>
+
+    <!-- Row 2: Delivery address, Search box, Home, Menu, Bulk Orders, Events & Offers, Wishlist (tag icon), My Orders -->
+    <div class="dt-row-sub">
+      <div class="dt-nav-wrap dt-sub-inner">
+        <a
+          href="{{ url_for('customer_addresses') if is_customer else url_for('customer_login', next=url_for('customer_addresses')) }}"
+          class="dt-addr-pill"
+          title="{{ ('Deliver to ' ~ nav_default_address.label ~ ': ' ~ nav_default_address.address_text) if nav_default_address else 'Set your delivery address' }}"
+          aria-label="{{ ('Delivery address: ' ~ nav_default_address.label) if nav_default_address else 'Set delivery address' }}"
+        >
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#f9d468" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex-shrink:0;">
+            <path d="M21 10c0 7-9 13-9 13S3 17 3 10a9 9 0 1 1 18 0z"/><circle cx="12" cy="10" r="3"/>
+          </svg>
+          <span class="dt-addr-pill-text">
+            <span class="dt-addr-pill-label">{{ ('Deliver to ' ~ nav_default_address.label) if nav_default_address else 'Delivery address' }}</span>
+          </span>
+        </a>
+
+        <nav class="dt-links" aria-label="Primary links">
+          <a href="{{ url_for('home') }}" class="dt-link {{ 'active' if request.endpoint == 'home' }}" {{ 'aria-current="page"'|safe if request.endpoint == 'home' }}>Home</a>
+          <a href="{{ url_for('shop') }}" class="dt-link {{ 'active' if request.endpoint == 'shop' }}" {{ 'aria-current="page"'|safe if request.endpoint == 'shop' }}>Menu</a>
+          <a href="{{ url_for('bulk_orders') }}" class="dt-link {{ 'active' if request.endpoint == 'bulk_orders' }}" {{ 'aria-current="page"'|safe if request.endpoint == 'bulk_orders' }}>Bulk Orders</a>
+          <a href="{{ url_for('events_page') }}" class="dt-link {{ 'active' if request.endpoint == 'events_page' }}" {{ 'aria-current="page"'|safe if request.endpoint == 'events_page' }}>Events &amp; Offers</a>
+          {% if is_customer %}
+            <a href="{{ url_for('my_orders') }}" class="dt-link {{ 'active' if request.endpoint in ('my_orders', 'my_order_detail') }}" {{ 'aria-current="page"'|safe if request.endpoint in ('my_orders', 'my_order_detail') }}>My Orders</a>
+          {% endif %}
+          <a
+            href="{{ url_for('wishlist_view') if is_customer else url_for('customer_login', next=url_for('wishlist_view')) }}"
+            class="dt-link dt-link-icon {{ 'active' if request.endpoint == 'wishlist_view' }}"
+            title="Wishlist"
+            aria-label="Wishlist"
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><circle cx="7" cy="7" r="1.5"/>
+            </svg>
+            <span class="sr-only">Wishlist</span>
+          </a>
+        </nav>
+
+        <form method="get" action="{{ url_for('shop') }}" class="dt-search-form" role="search" aria-label="Search bakery menu">
+          <input type="search" name="q" value="{{ nav_search_q }}" class="dt-search-input" placeholder="Search puffs, cakes, cookies..." aria-label="Search bakery products">
+          <button type="submit" class="dt-search-btn" title="Search" aria-label="Search menu">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
+            </svg>
+          </button>
+        </form>
       </div>
     </div>
   </header>
@@ -1085,14 +1206,14 @@
   </section>
   {% endif %}
 
-  <main>
+  <main id="main-content">
     {% for category, message in get_flashed_messages(with_categories=true) %}
       <div class="flash {{ category }}" role="alert">{{ message }}</div>
     {% endfor %}
     {% block body %}{% endblock %}
   </main>
 
-  {% if not is_owner and request.endpoint in ('home', 'shop', 'cart_view', 'checkout', 'wishlist_view', 'bulk_orders', 'events_page', 'my_orders', 'my_order_detail', 'customer_account', 'customer_addresses', 'edit_customer_address', 'customer_payments', 'customer_help', 'customer_reminders', 'change_password') %}
+  {% if not is_owner and not is_rider and request.endpoint in ('home', 'shop', 'cart_view', 'checkout', 'wishlist_view', 'bulk_orders', 'events_page', 'my_orders', 'my_order_detail', 'customer_account', 'customer_addresses', 'edit_customer_address', 'customer_payments', 'customer_help', 'customer_reminders', 'demo_tracking', 'change_password') %}
   <nav class="mobile-bottom-nav no-print" aria-label="Mobile navigation">
     <a href="{{ url_for('home') }}" class="mbn-item {{ 'active' if request.endpoint == 'home' }}">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
