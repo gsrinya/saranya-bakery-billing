@@ -159,8 +159,129 @@ body.theme-solemn {
   --fest-border: #94a3b8; --fest-en: #1e293b; --fest-te: #334155; --fest-sub: #475569;
   --fest-banner-bg: #eef2f6;
 }
-body.theme-solemn header.topbar { background: #334155; border-bottom: 2px solid #94a3b8; }
+body.theme-solemn header.topbar,
+body.theme-solemn header.dt-topbar { background: #334155; border-bottom: 2px solid #94a3b8; }
+body.theme-solemn header.dt-topbar .dt-row-sub { background: #1e293b; }
 body.theme-solemn .fest-banner { grid-template-columns: 1fr; }
+
+/* 9. NEW YEAR'S DAY (midnight navy & champagne gold) */
+body.theme-new_year {
+  --brand: #1e293b; --brand-dark: #0f172a; --bg: #f8fafc; --border: #d7deea;
+  --fest-border: #eab308; --fest-en: #fef08a; --fest-te: #fde68a; --fest-sub: #e2e8f0;
+  --fest-banner-bg: linear-gradient(135deg, #0f172a 0%, #1e293b 52%, #312e81 100%);
+  background: radial-gradient(circle at top right, rgba(250, 204, 21, 0.16), transparent 36%), var(--bg);
+}
+body.theme-new_year header.topbar,
+body.theme-new_year header.dt-topbar .dt-row-top {
+  background: linear-gradient(90deg, #0f172a 0%, #1e293b 55%, #312e81 100%);
+}
+body.theme-new_year header.dt-topbar { border-bottom: 3px solid #facc15; }
+body.theme-new_year .fest-preview-chip { background: #fde047; color: #0f172a; }
+
+/* 10. MAHAVIR JAYANTI (peaceful saffron gold & ivory) */
+body.theme-mahavir_jayanti {
+  --brand: #b45309; --brand-dark: #92400e; --bg: #fffaf0; --border: #ecd9b5;
+  --fest-border: #f59e0b; --fest-en: #78350f; --fest-te: #92400e; --fest-sub: #5c3a14;
+  --fest-banner-bg: linear-gradient(135deg, #fef3c7 0%, #fffbeb 60%, #ffedd5 100%);
+}
+
+/* 11. EASTER SUNDAY (spring pastel sky, rose & gold) */
+body.theme-easter {
+  --brand: #6d28d9; --brand-dark: #5b21b6; --bg: #faf5ff; --border: #ddd6fe;
+  --fest-border: #a78bfa; --fest-en: #4c1d95; --fest-te: #6d28d9; --fest-sub: #475569;
+  --fest-banner-bg: linear-gradient(135deg, #fce7f3 0%, #fef9c3 50%, #e0f2fe 100%);
+}
+
+/* 12. VAISAKHI (golden harvest amber & kesari) */
+body.theme-vaisakhi {
+  --brand: #c2410c; --brand-dark: #9a3412; --bg: #fff9ed; --border: #f1d4a7;
+  --fest-border: #f59e0b; --fest-en: #7c2d12; --fest-te: #b45309; --fest-sub: #5c2d16;
+  --fest-banner-bg: linear-gradient(135deg, #fef08a 0%, #fed7aa 55%, #fef3c7 100%);
+}
+
+/* 13. BUDDHA PURNIMA (serene lotus blush & warm gold) */
+body.theme-buddha_purnima {
+  --brand: #9d174d; --brand-dark: #831843; --bg: #fff7fa; --border: #edd0de;
+  --fest-border: #f59e0b; --fest-en: #831843; --fest-te: #9d174d; --fest-sub: #54223a;
+  --fest-banner-bg: linear-gradient(135deg, #fce7f3 0%, #fef9c3 60%, #fffbeb 100%);
+}
+
+/* 14. EID AL-ADHA (deep emerald & crescent gold) */
+body.theme-eid_adha {
+  --brand: #047857; --brand-dark: #065f46; --bg: #f0fdf8; --border: #b4e2cf;
+  --fest-border: #f59e0b; --fest-en: #ecfdf5; --fest-te: #fef08a; --fest-sub: #d1fae5;
+  --fest-banner-bg: linear-gradient(135deg, #065f46 0%, #047857 60%, #0d9488 100%);
+}
+
+/* 15. NAVROZ (spring sunrise rose & gold) */
+body.theme-navroz {
+  --brand: #be123c; --brand-dark: #9f1239; --bg: #fff7f8; --border: #f0cad2;
+  --fest-border: #f59e0b; --fest-en: #881337; --fest-te: #9f1239; --fest-sub: #5c1f2c;
+  --fest-banner-bg: linear-gradient(135deg, #ffe4e6 0%, #fef9c3 60%, #ecfccb 100%);
+}
+
+/* 16. MILAD UN-NABI (calm forest green & soft gold) */
+body.theme-milad_nabi {
+  --brand: #15803d; --brand-dark: #166534; --bg: #f3fbf5; --border: #bddfc7;
+  --fest-border: #eab308; --fest-en: #f0fdf4; --fest-te: #fef08a; --fest-sub: #dcfce7;
+  --fest-banner-bg: linear-gradient(135deg, #14532d 0%, #15803d 65%, #0f766e 100%);
+}
+
+/* 17. GURU NANAK JAYANTI (warm kesari saffron & deep gold) */
+body.theme-guru_nanak {
+  --brand: #a16207; --brand-dark: #854d0e; --bg: #fffbf0; --border: #ebd9a7;
+  --fest-border: #f59e0b; --fest-en: #713f12; --fest-te: #92400e; --fest-sub: #54370e;
+  --fest-banner-bg: linear-gradient(135deg, #fef3c7 0%, #fde68a 55%, #fffbeb 100%);
+}
+
+/* Apply festive accent border automatically to desktop 2-row header & mobile bottom bar */
+body[class*="theme-"]:not(.theme-solemn) header.dt-topbar {
+  border-bottom: 3px solid var(--fest-border, #facc15);
+}
+body[class*="theme-"]:not(.theme-solemn) .mobile-bottom-nav {
+  border-top: 2px solid var(--fest-border, #e2d8ca);
+}
+body[class*="theme-"]:not(.theme-solemn) .mbn-item.active svg {
+  stroke: var(--brand, #4b3f8f);
+}
+
+/* Gentle once-per-session floating ambient celebration (never blocks clicks) */
+.fest-ambient-layer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 68;
+  overflow: hidden;
+  display: none;
+}
+body.fest-anim-open .fest-ambient-layer {
+  display: block;
+}
+.fest-amb-item {
+  position: absolute;
+  top: 76px;
+  width: 46px;
+  height: 46px;
+  opacity: 0;
+  pointer-events: none;
+}
+.fest-amb-item svg,
+.fest-amb-item .fest-pop-item,
+.fest-amb-item .fest-art {
+  width: 46px !important;
+  height: 46px !important;
+  opacity: 1 !important;
+  display: block;
+}
+.fest-amb-1 { left: 6%; animation: festAmbientDrift 3.4s ease-out 0.1s forwards; }
+.fest-amb-2 { left: 48%; top: 96px; animation: festAmbientDrift 3.6s ease-out 0.25s forwards; }
+.fest-amb-3 { right: 6%; animation: festAmbientDrift 3.5s ease-out 0.18s forwards; }
+@keyframes festAmbientDrift {
+  0% { opacity: 0; transform: translateY(-10px) scale(0.7) rotate(-8deg); }
+  20% { opacity: 0.9; transform: translateY(16px) scale(1) rotate(4deg); }
+  72% { opacity: 0.72; transform: translateY(48px) scale(0.96) rotate(-4deg); }
+  100% { opacity: 0; transform: translateY(82px) scale(0.85) rotate(6deg); }
+}
 
 /* Dietary & Offer Badges (text + shape, never colour alone) */
 .badge-eggless { background: #e7f6ec; color: #14532d; border: 1.5px solid #16a34a; white-space: nowrap; }
@@ -274,7 +395,7 @@ body.fest-anim-open .fest-steam { animation: festSteamRise 2.1s ease-in-out 1 bo
 
 /* Print: keep receipts crisp */
 @media print {
-  .fest-banner, .fest-celebrate { display: none !important; }
+  .fest-banner, .fest-celebrate, .fest-ambient-layer { display: none !important; }
   body { background: #fff !important; }
 }
 
@@ -292,5 +413,6 @@ body.fest-anim-open .fest-steam { animation: festSteamRise 2.1s ease-in-out 1 bo
     opacity: 1 !important;
     transform: none !important;
   }
-  .fest-celebrate { display: none !important; }
+  .fest-celebrate,
+  .fest-ambient-layer { display: none !important; }
 }

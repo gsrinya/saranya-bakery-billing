@@ -1187,23 +1187,34 @@
 
   {% if active_theme %}
   <section class="fest-banner no-print" aria-label="{{ active_theme.name }} greeting">
+    {% if not active_theme.is_solemn %}
     <div class="fest-banner-left">
       {{ active_theme.artwork.left_primary }}
       {{ active_theme.artwork.left_secondary }}
     </div>
+    {% endif %}
     <div class="fest-banner-text">
       <div class="fest-en">
         {{ active_theme.en_greeting }}
         {% if active_theme.is_preview %}<span class="fest-preview-chip">Preview</span>{% endif %}
       </div>
-      <div class="fest-te" lang="te">{{ active_theme.te_greeting }}</div>
+      {% if active_theme.te_greeting %}<div class="fest-te" lang="te">{{ active_theme.te_greeting }}</div>{% endif %}
       <div class="fest-sub">{{ active_theme.subtitle }}</div>
     </div>
+    {% if not active_theme.is_solemn %}
     <div class="fest-banner-right">
       {{ active_theme.artwork.right_primary }}
       {{ active_theme.artwork.right_kite }}
     </div>
+    {% endif %}
   </section>
+  {% if active_theme.animations_enabled and not active_theme.is_solemn and active_theme.artwork.celebrate_1 %}
+  <div class="fest-ambient-layer no-print" aria-hidden="true">
+    <div class="fest-amb-item fest-amb-1">{{ active_theme.artwork.celebrate_1 }}</div>
+    <div class="fest-amb-item fest-amb-2">{{ active_theme.artwork.celebrate_2 }}</div>
+    <div class="fest-amb-item fest-amb-3">{{ active_theme.artwork.celebrate_3 }}</div>
+  </div>
+  {% endif %}
   {% endif %}
 
   <main id="main-content">
@@ -1281,8 +1292,8 @@
         window.print();
       }
     });
-    {% if active_theme and active_theme.animations_enabled %}
-    const animKey = "fest-opened-{{ active_theme.key }}";
+    {% if active_theme and active_theme.animations_enabled and not active_theme.is_solemn %}
+    const animKey = "fest-opened-{{ active_theme.key }}-{{ today_iso[:4] }}";
     const reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     if (!reduced) {
       try {

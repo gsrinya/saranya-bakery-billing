@@ -1011,10 +1011,13 @@ def test_seed_sample_customers_creates_all_tiers_and_bulk(tmp_path):
 def test_sankranti_theme_auto_dates_preview_off_and_animations(auth_client):
     c, app = auth_client
 
-    # Default on non-festival day (2026-12-27) -> normal design
+    # Default on non-festival day (2026-12-27) -> normal design (theme_mode='auto')
+    con = sqlite3.connect(app.config["DB"])
+    con.row_factory = sqlite3.Row
+    settings = dict(con.execute("SELECT * FROM settings WHERE id=1").fetchone())
+    assert resolve_active_theme(con, settings, "2026-12-27") is None
     normal_html = c.get("/billing").data.decode("utf-8")
     assert "theme-sankranti" not in normal_html
-    assert "fest-banner" not in normal_html
 
     # Direct date-resolution checks across 2026 & 2027 Sankranti ranges
     con = sqlite3.connect(app.config["DB"])
@@ -5104,3 +5107,70 @@ def test_desktop_customer_panel_features(auth_client):
     od_html = placed.data.decode("utf-8")
     assert "order-detail-layout" in od_html and "order-tracking-panel" in od_html
     assert "orders-grid" in ca.get("/my-orders").data.decode("utf-8")
+
+
+def test_all_17_festival_themes_and_auto_2027_dates(auth_client):
+    from festivals import FESTIVAL_META, get_theme_artwork, resolve_active_theme
+
+    owner_c, app = auth_client
+    expected_keys = {
+        "sankranti", "ugadi", "vinayaka", "onam", "dasara", "deepavali",
+        "eid_fitr", "christmas", "new_year", "mahavir_jayanti", "easter",
+        "vaisakhi", "buddha_purnima", "eid_adha", "navroz", "milad_nabi", "guru_nanak",
+    }
+    assert expected_keys.issubset(set(FESTIVAL_META.keys()))
+    for key in expected_keys:
+        meta = FESTIVAL_META[key]
+        assert meta["built"] is True
+        assert meta["en_greeting"] and meta["te_greeting"]
+        art = get_theme_artwork(key)
+        for slot in ("left_primary", "left_secondary", "right_primary", "right_kite", "celebrate_1", "celebrate_2", "celebrate_3"):
+            assert slot in art and "<svg" in str(art[slot]), f"Missing {slot} SVG for {key}"
+
+    con = sqlite3.connect(app.config["DB"])
+    con.row_factory = sqlite3.Row
+    s_auto = {"theme_mode": "auto", "animations_enabled": 1}
+
+    ny = resolve_active_theme(con, s_auto, "2027-01-01")
+    assert ny and ny["key"] == "new_year" and "New Year" in ny["en_greeting"] and ny["animations_enabled"] is True
+
+    sk = resolve_active_theme(con, s_auto, "2027-01-14")
+    assert sk and sk["key"] == "sankranti" and sk["animations_enabled"] is True
+
+    ea = resolve_active_theme(con, s_auto, "2027-03-28")
+    assert ea and ea["key"] == "easter"
+
+    gn = resolve_active_theme(con, s_auto, "2027-11-14")
+    assert gn and gn["key"] == "guru_nanak"
+
+    # Solemn days override all celebrations & animations
+    for s_day in ("2027-03-26", "2027-06-16"):
+        sol = resolve_active_theme(con, s_auto, s_day)
+        assert sol and sol["key"] == "solemn" and sol["is_solemn"] is True and sol["animations_enabled"] is False
+    con.close()
+
+    # Preview New Year on / -> renders theme-new_year, greeting, Telugu text, and ambient layer
+    post_with_csrf(
+        owner_c,
+        "/settings",
+        {"form_kind": "theme", "theme_mode": "new_year", "animations_enabled": "1"},
+        page="/settings",
+        follow_redirects=True,
+    )
+    ny_html = app.test_client().get("/").data.decode("utf-8")
+    assert "theme-new_year" in ny_html
+    assert "Happy New Year!" in ny_html
+    assert "నూతన సంవత్సర శుభాకాంక్షలు!" in ny_html
+    assert 'class="fest-ambient-layer no-print"' in ny_html
+
+    # Turning animations off removes ambient layer cleanly
+    post_with_csrf(
+        owner_c,
+        "/settings",
+        {"form_kind": "theme", "theme_mode": "new_year"},
+        page="/settings",
+        follow_redirects=True,
+    )
+    no_anim_html = app.test_client().get("/").data.decode("utf-8")
+    assert "theme-new_year" in no_anim_html
+    assert "fest-ambient-layer" not in no_anim_html

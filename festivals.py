@@ -99,6 +99,96 @@ FESTIVAL_META = {
         "built": True,
         "is_solemn": False,
     },
+    "new_year": {
+        "key": "new_year",
+        "name": "New Year's Day",
+        "religion": "New Year",
+        "en_greeting": "Happy New Year!",
+        "te_greeting": "నూతన సంవత్సర శుభాకాంక్షలు!",
+        "subtitle": "Cheers to fresh bakes, sweet moments, and bright beginnings.",
+        "built": True,
+        "is_solemn": False,
+    },
+    "mahavir_jayanti": {
+        "key": "mahavir_jayanti",
+        "name": "Mahavir Jayanti",
+        "religion": "Jain",
+        "en_greeting": "Happy Mahavir Jayanti!",
+        "te_greeting": "మహావీర్ జయంతి శుభాకాంక్షలు!",
+        "subtitle": "Wishing you peace, compassion, and harmony.",
+        "built": True,
+        "is_solemn": False,
+    },
+    "easter": {
+        "key": "easter",
+        "name": "Easter Sunday",
+        "religion": "Christian",
+        "en_greeting": "Happy Easter!",
+        "te_greeting": "ఈస్టర్ శుభాకాంక్షలు!",
+        "subtitle": "Wishing you hope, renewal, and sweet celebrations.",
+        "built": True,
+        "is_solemn": False,
+    },
+    "vaisakhi": {
+        "key": "vaisakhi",
+        "name": "Vaisakhi",
+        "religion": "Sikh",
+        "en_greeting": "Happy Vaisakhi!",
+        "te_greeting": "వైశాఖి శుభాకాంక్షలు!",
+        "subtitle": "Celebrating harvest, joy, and shared sweetness.",
+        "built": True,
+        "is_solemn": False,
+    },
+    "buddha_purnima": {
+        "key": "buddha_purnima",
+        "name": "Buddha Purnima",
+        "religion": "Buddhist",
+        "en_greeting": "Happy Buddha Purnima!",
+        "te_greeting": "బుద్ధ పూర్ణిమ శుభాకాంక్షలు!",
+        "subtitle": "Wishing you serenity, kindness, and light.",
+        "built": True,
+        "is_solemn": False,
+    },
+    "eid_adha": {
+        "key": "eid_adha",
+        "name": "Eid al-Adha",
+        "religion": "Muslim",
+        "en_greeting": "Eid Mubarak!",
+        "te_greeting": "ఈద్ ఉల్-అధా శుభాకాంక్షలు!",
+        "subtitle": "Warm wishes of generosity, peace, and togetherness.",
+        "built": True,
+        "is_solemn": False,
+    },
+    "navroz": {
+        "key": "navroz",
+        "name": "Navroz (Parsi New Year)",
+        "religion": "Parsi",
+        "en_greeting": "Navroz Mubarak!",
+        "te_greeting": "నవ్రోజ్ శుభాకాంక్షలు!",
+        "subtitle": "Wishing you a joyful and prosperous new year.",
+        "built": True,
+        "is_solemn": False,
+    },
+    "milad_nabi": {
+        "key": "milad_nabi",
+        "name": "Milad un-Nabi",
+        "religion": "Muslim",
+        "en_greeting": "Eid Milad un-Nabi Mubarak!",
+        "te_greeting": "మిలాద్-ఉన్-నబీ శుభాకాంక్షలు!",
+        "subtitle": "Warm wishes of peace, kindness, and blessings.",
+        "built": True,
+        "is_solemn": False,
+    },
+    "guru_nanak": {
+        "key": "guru_nanak",
+        "name": "Guru Nanak Jayanti",
+        "religion": "Sikh",
+        "en_greeting": "Happy Gurpurab!",
+        "te_greeting": "గురు నానక్ జయంతి శుభాకాంక్షలు!",
+        "subtitle": "Wishing you peace, service, and shared warmth.",
+        "built": True,
+        "is_solemn": False,
+    },
 }
 
 # Verified 2026 & 2027 dates (India / IST — Time and Date & Drik Panchang).
@@ -476,6 +566,95 @@ def _christmas_tree_svg() -> Markup:
     )
 
 
+# =========================================================
+# 8. NEW YEAR & REMAINING MULTI-FAITH CELEBRATION SVGs
+# =========================================================
+def _new_year_star_svg(css_class: str = "fest-art fest-bloom") -> Markup:
+    return Markup(
+        f'<svg class="{css_class}" viewBox="0 0 88 88" aria-hidden="true">'
+        '<g stroke="#facc15" stroke-width="2.4" stroke-linecap="round">'
+        '<line x1="44" y1="8" x2="44" y2="20"/><line x1="44" y1="68" x2="44" y2="80"/>'
+        '<line x1="8" y1="44" x2="20" y2="44"/><line x1="68" y1="44" x2="80" y2="44"/>'
+        '<line x1="18" y1="18" x2="27" y2="27"/><line x1="61" y1="61" x2="70" y2="70"/>'
+        '<line x1="70" y1="18" x2="61" y2="27"/><line x1="27" y1="61" x2="18" y2="70"/>'
+        '</g>'
+        '<polygon points="44,18 50,34 67,35 53,46 58,63 44,53 30,63 35,46 21,35 38,34" '
+        'fill="#fde047" stroke="#ca8a04" stroke-width="1.6"/>'
+        '<circle cx="44" cy="44" r="6" fill="#fffbeb"/>'
+        '</svg>'
+    )
+
+
+def _new_year_confetti_svg(css_class: str = "fest-art fest-sway") -> Markup:
+    return Markup(
+        f'<svg class="{css_class}" viewBox="0 0 88 88" aria-hidden="true">'
+        '<path d="M18 72 L40 24 L64 48 Z" fill="#f59e0b" stroke="#92400e" stroke-width="1.8" stroke-linejoin="round"/>'
+        '<path d="M27 52 L53 40" stroke="#fef08a" stroke-width="2.2"/>'
+        '<path d="M46 24 Q58 14 70 20" fill="none" stroke="#38bdf8" stroke-width="2.8" stroke-linecap="round"/>'
+        '<path d="M56 32 Q68 28 74 38" fill="none" stroke="#fb7185" stroke-width="2.6" stroke-linecap="round"/>'
+        '<circle cx="66" cy="14" r="3.6" fill="#facc15"/>'
+        '<circle cx="42" cy="12" r="3" fill="#a78bfa"/>'
+        '<rect x="68" y="46" width="7" height="7" rx="1.5" fill="#4ade80" transform="rotate(20 71 49)"/>'
+        '</svg>'
+    )
+
+
+def _lotus_svg(petal_color: str = "#f472b6", center_color: str = "#facc15", css_class: str = "fest-art fest-muggu") -> Markup:
+    return Markup(
+        f'<svg class="{css_class}" viewBox="0 0 92 92" aria-hidden="true">'
+        '<ellipse cx="46" cy="68" rx="30" ry="7" fill="#15803d" opacity="0.8"/>'
+        f'<path d="M46 20 C56 34, 56 50, 46 64 C36 50, 36 34, 46 20 Z" fill="{petal_color}" stroke="#fff" stroke-width="1.4"/>'
+        f'<path d="M46 64 C28 56, 20 44, 24 30 C36 36, 42 48, 46 64 Z" fill="{petal_color}" stroke="#fff" stroke-width="1.4" opacity="0.92"/>'
+        f'<path d="M46 64 C64 56, 72 44, 68 30 C56 36, 50 48, 46 64 Z" fill="{petal_color}" stroke="#fff" stroke-width="1.4" opacity="0.92"/>'
+        f'<path d="M46 64 C22 64, 12 56, 14 46 C26 46, 36 54, 46 64 Z" fill="{petal_color}" stroke="#fff" stroke-width="1.2" opacity="0.8"/>'
+        f'<path d="M46 64 C70 64, 80 56, 78 46 C66 46, 56 54, 46 64 Z" fill="{petal_color}" stroke="#fff" stroke-width="1.2" opacity="0.8"/>'
+        f'<circle cx="46" cy="54" r="6" fill="{center_color}"/>'
+        '</svg>'
+    )
+
+
+def _easter_egg_svg(css_class: str = "fest-art fest-sway") -> Markup:
+    return Markup(
+        f'<svg class="{css_class}" viewBox="0 0 88 92" aria-hidden="true">'
+        '<path d="M44 12 C24 12, 16 40, 18 58 C20 76, 32 82, 44 82 C56 82, 68 76, 70 58 C72 40, 64 12, 44 12 Z" '
+        'fill="#fef3c7" stroke="#d97706" stroke-width="2"/>'
+        '<path d="M20 44 Q32 34 44 44 T68 44" fill="none" stroke="#ec4899" stroke-width="3.2"/>'
+        '<path d="M22 58 Q33 50 44 58 T66 58" fill="none" stroke="#38bdf8" stroke-width="3.2"/>'
+        '<circle cx="34" cy="28" r="3" fill="#a855f7"/><circle cx="54" cy="28" r="3" fill="#22c55e"/>'
+        '<circle cx="44" cy="69" r="3.5" fill="#f59e0b"/>'
+        '</svg>'
+    )
+
+
+def _wheat_sheaf_svg(css_class: str = "fest-art fest-sway") -> Markup:
+    return Markup(
+        f'<svg class="{css_class}" viewBox="0 0 88 92" aria-hidden="true">'
+        '<path d="M44 82 Q42 48 44 14" fill="none" stroke="#b45309" stroke-width="3" stroke-linecap="round"/>'
+        '<g fill="#facc15" stroke="#a16207" stroke-width="1.2">'
+        '<ellipse cx="36" cy="28" rx="6" ry="10" transform="rotate(-28 36 28)"/>'
+        '<ellipse cx="52" cy="28" rx="6" ry="10" transform="rotate(28 52 28)"/>'
+        '<ellipse cx="34" cy="44" rx="6" ry="10" transform="rotate(-32 34 44)"/>'
+        '<ellipse cx="54" cy="44" rx="6" ry="10" transform="rotate(32 54 44)"/>'
+        '<ellipse cx="44" cy="16" rx="5.5" ry="9"/>'
+        '</g>'
+        '<path d="M28 60 L60 60" stroke="#dc2626" stroke-width="3.5" stroke-linecap="round"/>'
+        '</svg>'
+    )
+
+
+def _lantern_svg(body_color: str = "#f59e0b", css_class: str = "fest-art fest-sway") -> Markup:
+    return Markup(
+        f'<svg class="{css_class}" viewBox="0 0 88 96" aria-hidden="true">'
+        '<line x1="44" y1="6" x2="44" y2="20" stroke="#ca8a04" stroke-width="2.5"/>'
+        '<path d="M30 22 Q44 10 58 22 Z" fill="#92400e"/>'
+        f'<rect x="26" y="24" width="36" height="44" rx="10" fill="{body_color}" stroke="#78350f" stroke-width="2"/>'
+        '<ellipse cx="44" cy="46" rx="9" ry="14" fill="#fef9c3" opacity="0.9"/>'
+        '<path d="M32 68 L56 68 L50 78 L38 78 Z" fill="#92400e"/>'
+        '<line x1="44" y1="78" x2="44" y2="88" stroke="#facc15" stroke-width="2.5" stroke-linecap="round"/>'
+        '</svg>'
+    )
+
+
 def get_theme_artwork(theme_key: str) -> dict:
     if theme_key == "sankranti":
         return {
@@ -556,6 +735,96 @@ def get_theme_artwork(theme_key: str) -> dict:
             "celebrate_1": _christmas_tree_svg(),
             "celebrate_2": _deepavali_firework_svg(),
             "celebrate_3": _christmas_tree_svg(),
+        }
+    if theme_key == "new_year":
+        return {
+            "left_primary": _new_year_confetti_svg(),
+            "left_secondary": _new_year_star_svg(),
+            "right_primary": _new_year_star_svg(),
+            "right_kite": _deepavali_firework_svg(),
+            "celebrate_1": _new_year_confetti_svg("fest-pop-item p1"),
+            "celebrate_2": _new_year_star_svg("fest-pop-item p2"),
+            "celebrate_3": _deepavali_firework_svg("fest-pop-item p3"),
+        }
+    if theme_key == "mahavir_jayanti":
+        return {
+            "left_primary": _lotus_svg("#fb923c", "#fef08a"),
+            "left_secondary": _diya_svg(),
+            "right_primary": _diya_svg(),
+            "right_kite": _lotus_svg("#fbbf24", "#fffbeb"),
+            "celebrate_1": _lotus_svg("#fb923c", "#fef08a", "fest-pop-item p1"),
+            "celebrate_2": _diya_svg("fest-pop-item p2"),
+            "celebrate_3": _lotus_svg("#fbbf24", "#fffbeb", "fest-pop-item p3"),
+        }
+    if theme_key == "easter":
+        return {
+            "left_primary": _easter_egg_svg(),
+            "left_secondary": _lotus_svg("#f9a8d4", "#fde047"),
+            "right_primary": _lotus_svg("#a5f3fc", "#fde047"),
+            "right_kite": _easter_egg_svg(),
+            "celebrate_1": _easter_egg_svg("fest-pop-item p1"),
+            "celebrate_2": _lotus_svg("#f9a8d4", "#fde047", "fest-pop-item p2"),
+            "celebrate_3": _easter_egg_svg("fest-pop-item p3"),
+        }
+    if theme_key == "vaisakhi":
+        return {
+            "left_primary": _wheat_sheaf_svg(),
+            "left_secondary": _dasara_garland_svg(),
+            "right_primary": _diya_svg(),
+            "right_kite": _wheat_sheaf_svg(),
+            "celebrate_1": _wheat_sheaf_svg("fest-pop-item p1"),
+            "celebrate_2": _diya_svg("fest-pop-item p2"),
+            "celebrate_3": _wheat_sheaf_svg("fest-pop-item p3"),
+        }
+    if theme_key == "buddha_purnima":
+        return {
+            "left_primary": _lotus_svg("#f9a8d4", "#fde047"),
+            "left_secondary": _lantern_svg("#f59e0b"),
+            "right_primary": _lantern_svg("#fbbf24"),
+            "right_kite": _lotus_svg("#fbcfe8", "#fef08a"),
+            "celebrate_1": _lotus_svg("#f9a8d4", "#fde047", "fest-pop-item p1"),
+            "celebrate_2": _lantern_svg("#f59e0b", "fest-pop-item p2"),
+            "celebrate_3": _lotus_svg("#fbcfe8", "#fef08a", "fest-pop-item p3"),
+        }
+    if theme_key == "eid_adha":
+        return {
+            "left_primary": _eid_crescent_svg(),
+            "left_secondary": _lantern_svg("#0d9488"),
+            "right_primary": _lantern_svg("#f59e0b"),
+            "right_kite": _eid_crescent_svg(),
+            "celebrate_1": _eid_crescent_svg(),
+            "celebrate_2": _lantern_svg("#f59e0b", "fest-pop-item p2"),
+            "celebrate_3": _eid_crescent_svg(),
+        }
+    if theme_key == "navroz":
+        return {
+            "left_primary": _lotus_svg("#f59e0b", "#fef9c3"),
+            "left_secondary": _new_year_star_svg(),
+            "right_primary": _wheat_sheaf_svg(),
+            "right_kite": _lotus_svg("#fb7185", "#fde047"),
+            "celebrate_1": _lotus_svg("#f59e0b", "#fef9c3", "fest-pop-item p1"),
+            "celebrate_2": _new_year_star_svg("fest-pop-item p2"),
+            "celebrate_3": _wheat_sheaf_svg("fest-pop-item p3"),
+        }
+    if theme_key == "milad_nabi":
+        return {
+            "left_primary": _eid_crescent_svg(),
+            "left_secondary": _lantern_svg("#16a34a"),
+            "right_primary": _lantern_svg("#15803d"),
+            "right_kite": _new_year_star_svg(),
+            "celebrate_1": _eid_crescent_svg(),
+            "celebrate_2": _lantern_svg("#16a34a", "fest-pop-item p2"),
+            "celebrate_3": _new_year_star_svg("fest-pop-item p3"),
+        }
+    if theme_key == "guru_nanak":
+        return {
+            "left_primary": _diya_svg(),
+            "left_secondary": _wheat_sheaf_svg(),
+            "right_primary": _lantern_svg("#f59e0b"),
+            "right_kite": _diya_svg(),
+            "celebrate_1": _diya_svg("fest-pop-item p1"),
+            "celebrate_2": _wheat_sheaf_svg("fest-pop-item p2"),
+            "celebrate_3": _lantern_svg("#f59e0b", "fest-pop-item p3"),
         }
     return {}
 
