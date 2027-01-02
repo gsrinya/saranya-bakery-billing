@@ -389,13 +389,29 @@ def seed_sample_festival_specials(db_path: str) -> dict:
     con.executescript(SCHEMA)
 
     today = date.today()
+    today_iso = today.isoformat()
     s_win = (today - timedelta(days=2)).isoformat()
     e_win = (today + timedelta(days=10)).isoformat()
 
+    def _festival_window(fkey: str) -> tuple[str, str]:
+        row = con.execute(
+            """SELECT start_date, end_date FROM festival_dates
+               WHERE theme_key = ? AND is_enabled = 1 AND end_date >= ?
+               ORDER BY start_date ASC LIMIT 1""",
+            (fkey, today_iso),
+        ).fetchone()
+        if row:
+            return row["start_date"], row["end_date"]
+        return s_win, e_win
+
+    sankranti_win = _festival_window("sankranti")
+    eid_win = _festival_window("eid_fitr")
+    xmas_win = _festival_window("christmas")
+
     specials = [
-        ("Sweet Pongal Cup", 18.0, 40.0, 20, "eggless", "sankranti", s_win, e_win),
-        ("Date & Walnut Cake (250g)", 75.0, 160.0, 10, "eggless", "eid_fitr", s_win, e_win),
-        ("Rich Plum Cake (500g)", 140.0, 320.0, 12, "egg", "christmas", s_win, e_win),
+        ("Sweet Pongal Cup", 18.0, 40.0, 20, "eggless", "sankranti", sankranti_win[0], sankranti_win[1]),
+        ("Date & Walnut Cake (250g)", 75.0, 160.0, 10, "eggless", "eid_fitr", eid_win[0], eid_win[1]),
+        ("Rich Plum Cake (500g)", 140.0, 320.0, 12, "egg", "christmas", xmas_win[0], xmas_win[1]),
     ]
 
     added_items = 0
@@ -420,10 +436,10 @@ def seed_sample_festival_specials(db_path: str) -> dict:
 
         if con.execute("SELECT COUNT(*) FROM offers").fetchone()[0] == 0:
             sample_offers = [
-                ("Sankranti Sweet Pongal 10% Off", "percent", 10.0, pmap["Sweet Pongal Cup"], None, 1, 1, "sankranti", 0, s_win, e_win),
-                ("Christmas Plum Cake ₹40 Off", "flat", 40.0, pmap["Rich Plum Cake (500g)"], None, 1, 1, "christmas", 0, s_win, e_win),
-                ("Star Eid Celebration Combo (2x Date Cake + 4x Pongal Cup)", "combo", 80.0, pmap["Date & Walnut Cake (250g)"], pmap["Sweet Pongal Cup"], 2, 4, "eid_fitr", 1, s_win, e_win),
-                ("Star Harvest Bulk Offer (15% Off)", "percent", 15.0, None, None, 1, 1, "sankranti", 1, s_win, e_win),
+                ("Sankranti Sweet Pongal 10% Off", "percent", 10.0, pmap["Sweet Pongal Cup"], None, 1, 1, "sankranti", 0, sankranti_win[0], sankranti_win[1]),
+                ("Christmas Plum Cake ₹40 Off", "flat", 40.0, pmap["Rich Plum Cake (500g)"], None, 1, 1, "christmas", 0, xmas_win[0], xmas_win[1]),
+                ("Star Eid Celebration Combo (2x Date Cake + 4x Pongal Cup)", "combo", 80.0, pmap["Date & Walnut Cake (250g)"], pmap["Sweet Pongal Cup"], 2, 4, "eid_fitr", 1, eid_win[0], eid_win[1]),
+                ("Star Harvest Bulk Offer (15% Off)", "percent", 15.0, None, None, 1, 1, "sankranti", 1, sankranti_win[0], sankranti_win[1]),
             ]
             now_iso = f"{today.isoformat()}T09:00:00"
             for o in sample_offers:
@@ -566,41 +582,41 @@ def seed_menu_update(db_path: str) -> dict:
 
     # (name, cost, price, stock, dietary_type, menu_group, description)
     new_products = [
-        ("Cold Coffee", 25.0, 60.0, 25, "eggless", "for_1", "Chilled creamy bakery cold coffee. (Placeholder price)"),
-        ("Cupcake", 18.0, 40.0, 30, "egg", "for_1", "Soft frosted celebration cupcake. (Placeholder price)"),
-        ("Hot Tea", 10.0, 25.0, 40, "eggless", "for_1", "Freshly brewed hot masala tea. (Placeholder price)"),
-        ("Veg Sandwich", 28.0, 60.0, 25, "eggless", "for_2", "Fresh toasted vegetable bakery sandwich. (Placeholder price)"),
-        ("Soft Drink (300ml)", 18.0, 35.0, 40, "eggless", "parties", "Chilled 300ml party soft drink. (Placeholder price)"),
-        ("Mini Pizza", 30.0, 65.0, 25, "eggless", "parties", "Baked cheesy vegetable mini pizza. (Placeholder price)"),
-        ("Classic Cake (1 kg)", 350.0, 680.0, 5, "eggless", "parties", "Fresh cream 1 kg celebration cake. (Placeholder price)"),
-        ("Classic Cake (500g)", 190.0, 360.0, 8, "eggless", "house_parties", "Fresh cream ½ kg house party cake. (Placeholder price)"),
-        ("Chocolate Brownie", 30.0, 65.0, 24, "egg", "house_parties", "Rich fudgy chocolate brownie square. (Placeholder price)"),
-        ("Fruit Juice Box", 15.0, 30.0, 50, "eggless", "parties", "Chilled fruit juice pack for snack boxes. (Placeholder price)"),
-        ("Tiered Celebration Cake (3 kg)", 1200.0, 2400.0, 0, "eggless", "parties", "Custom tiered wedding cake — pre-order only. (Placeholder price)"),
-        ("Assorted Sweets Box (250g)", 90.0, 180.0, 20, "eggless", "parties", "Assorted Indian eggless sweets box. (Placeholder price)"),
-        ("Assorted Eggless Savouries Box (250g)", 75.0, 150.0, 20, "eggless", "parties", "Crisp assorted eggless savouries pack. (Placeholder price)"),
+        ("Cold Coffee", 25.0, 60.0, 25, "eggless", "for_1", "Chilled creamy bakery cold coffee."),
+        ("Cupcake", 18.0, 40.0, 30, "egg", "for_1", "Soft frosted celebration cupcake."),
+        ("Hot Tea", 10.0, 25.0, 40, "eggless", "for_1", "Freshly brewed hot masala tea."),
+        ("Veg Sandwich", 28.0, 60.0, 25, "eggless", "for_2", "Fresh toasted vegetable bakery sandwich."),
+        ("Soft Drink (300ml)", 18.0, 35.0, 40, "eggless", "parties", "Chilled 300ml party soft drink."),
+        ("Mini Pizza", 30.0, 65.0, 25, "eggless", "parties", "Baked cheesy vegetable mini pizza."),
+        ("Classic Cake (1 kg)", 350.0, 680.0, 5, "eggless", "parties", "Fresh cream 1 kg celebration cake."),
+        ("Classic Cake (500g)", 190.0, 360.0, 8, "eggless", "house_parties", "Fresh cream ½ kg house party cake."),
+        ("Chocolate Brownie", 30.0, 65.0, 24, "egg", "house_parties", "Rich fudgy chocolate brownie square."),
+        ("Fruit Juice Box", 15.0, 30.0, 50, "eggless", "parties", "Chilled fruit juice pack for snack boxes."),
+        ("Tiered Celebration Cake (3 kg)", 1200.0, 2400.0, 0, "eggless", "parties", "Custom tiered wedding cake — pre-order only."),
+        ("Assorted Sweets Box (250g)", 90.0, 180.0, 20, "eggless", "parties", "Assorted Indian eggless sweets box."),
+        ("Assorted Eggless Savouries Box (250g)", 75.0, 150.0, 20, "eggless", "parties", "Crisp assorted eggless savouries pack."),
     ]
 
     # (name, description, menu_group, combo_price, notice_hours, allow_preorder, [(prod_name, qty)])
     regular_combos = [
-        ("Quick Puff & Coffee", "Flaky veg puff paired with chilled cold coffee. (Placeholder price)", "for_1", 70.0, 0, 1, [("Veg Puff", 1), ("Cold Coffee", 1)]),
-        ("Cupcake Tea Break", "Soft frosted cupcake with hot tea. (Placeholder price)", "for_1", 55.0, 0, 1, [("Cupcake", 1), ("Hot Tea", 1)]),
-        ("Duo Sandwich & Coffee", "2 veg sandwiches with 2 cold coffees for two. (Placeholder price)", "for_2", 210.0, 0, 1, [("Veg Sandwich", 2), ("Cold Coffee", 2)]),
-        ("Duo Pastry & Tea", "2 chocolate pastries with 2 hot teas for two. (Placeholder price)", "for_2", 140.0, 0, 1, [("Chocolate Pastry", 2), ("Hot Tea", 2)]),
-        ("Classic Party Feast (10 people)", "1 kg cake + 10 veg puffs + 10 soft drinks. (Placeholder price)", "parties", 1099.0, 24, 1, [("Classic Cake (1 kg)", 1), ("Veg Puff", 10), ("Soft Drink (300ml)", 10)]),
-        ("Cupcake & Pizza Party (10 people)", "10 cupcakes + 10 mini pizzas for ten guests. (Placeholder price)", "parties", 949.0, 24, 1, [("Cupcake", 10), ("Mini Pizza", 10)]),
-        ("Cozy House Party Box (6 people)", "½ kg cake + 6 veg puffs + 1 almond cookies pack. (Placeholder price)", "house_parties", 529.0, 12, 1, [("Classic Cake (500g)", 1), ("Veg Puff", 6), ("Almond Cookies (250g)", 1)]),
-        ("Sandwich & Brownie Night (6 people)", "6 veg sandwiches + 6 chocolate brownies. (Placeholder price)", "house_parties", 669.0, 12, 1, [("Veg Sandwich", 6), ("Chocolate Brownie", 6)]),
+        ("Quick Puff & Coffee", "Flaky veg puff paired with chilled cold coffee.", "for_1", 70.0, 0, 1, [("Veg Puff", 1), ("Cold Coffee", 1)]),
+        ("Cupcake Tea Break", "Soft frosted cupcake with hot tea.", "for_1", 55.0, 0, 1, [("Cupcake", 1), ("Hot Tea", 1)]),
+        ("Duo Sandwich & Coffee", "2 veg sandwiches with 2 cold coffees for two.", "for_2", 210.0, 0, 1, [("Veg Sandwich", 2), ("Cold Coffee", 2)]),
+        ("Duo Pastry & Tea", "2 chocolate pastries with 2 hot teas for two.", "for_2", 140.0, 0, 1, [("Chocolate Pastry", 2), ("Hot Tea", 2)]),
+        ("Classic Party Feast (10 people)", "1 kg cake + 10 veg puffs + 10 soft drinks.", "parties", 1099.0, 24, 1, [("Classic Cake (1 kg)", 1), ("Veg Puff", 10), ("Soft Drink (300ml)", 10)]),
+        ("Cupcake & Pizza Party (10 people)", "10 cupcakes + 10 mini pizzas for ten guests.", "parties", 949.0, 24, 1, [("Cupcake", 10), ("Mini Pizza", 10)]),
+        ("Cozy House Party Box (6 people)", "½ kg cake + 6 veg puffs + 1 almond cookies pack.", "house_parties", 529.0, 12, 1, [("Classic Cake (500g)", 1), ("Veg Puff", 6), ("Almond Cookies (250g)", 1)]),
+        ("Sandwich & Brownie Night (6 people)", "6 veg sandwiches + 6 chocolate brownies.", "house_parties", 669.0, 12, 1, [("Veg Sandwich", 6), ("Chocolate Brownie", 6)]),
     ]
 
     # (name, description, bulk_category, combo_price, min_qty, notice_hours, [(prod_name, qty)])
     bulk_gathering_combos = [
-        ("Student Snack Box", "1 Veg Puff + 1 Honey Cake Slice + 1 Fruit Juice Box per box. (Placeholder price)", "college_school", 70.0, 30, 24, [("Veg Puff", 1), ("Honey Cake Slice", 1), ("Fruit Juice Box", 1)]),
-        ("Executive Meeting Break", "1 Veg Sandwich + 1 Almond Cookies (250g) + 1 Hot Tea per pack. (Placeholder price)", "office_meetings", 175.0, 15, 24, [("Veg Sandwich", 1), ("Almond Cookies (250g)", 1), ("Hot Tea", 1)]),
-        ("Cold Coffee Meeting Pack", "1 Veg Sandwich + 1 Coconut Biscuit Pack + 1 Cold Coffee per pack. (Placeholder price)", "office_meetings", 155.0, 15, 24, [("Veg Sandwich", 1), ("Coconut Biscuit Pack", 1), ("Cold Coffee", 1)]),
-        ("Wedding Tiered Cake & Sweets", "1 Tiered Celebration Cake (3 kg) + 10 Assorted Sweets Boxes. (Placeholder price)", "weddings_receptions", 3999.0, 1, 72, [("Tiered Celebration Cake (3 kg)", 1), ("Assorted Sweets Box (250g)", 10)]),
-        ("Prasadam & Savoury Pack", "1 Assorted Sweets Box + 1 Assorted Eggless Savouries Box (100% eggless). (Placeholder price)", "religious_community", 299.0, 25, 48, [("Assorted Sweets Box (250g)", 1), ("Assorted Eggless Savouries Box (250g)", 1)]),
-        ("Celebration Party Pack", "1 Classic Cake (1 kg) + 10 Veg Puffs + 10 Soft Drinks. (Placeholder price)", "birthday_anniversary", 1050.0, 1, 48, [("Classic Cake (1 kg)", 1), ("Veg Puff", 10), ("Soft Drink (300ml)", 10)]),
+        ("Student Snack Box", "1 Veg Puff + 1 Honey Cake Slice + 1 Fruit Juice Box per box.", "college_school", 70.0, 30, 24, [("Veg Puff", 1), ("Honey Cake Slice", 1), ("Fruit Juice Box", 1)]),
+        ("Executive Meeting Break", "1 Veg Sandwich + 1 Almond Cookies (250g) + 1 Hot Tea per pack.", "office_meetings", 175.0, 15, 24, [("Veg Sandwich", 1), ("Almond Cookies (250g)", 1), ("Hot Tea", 1)]),
+        ("Cold Coffee Meeting Pack", "1 Veg Sandwich + 1 Coconut Biscuit Pack + 1 Cold Coffee per pack.", "office_meetings", 155.0, 15, 24, [("Veg Sandwich", 1), ("Coconut Biscuit Pack", 1), ("Cold Coffee", 1)]),
+        ("Wedding Tiered Cake & Sweets", "1 Tiered Celebration Cake (3 kg) + 10 Assorted Sweets Boxes.", "weddings_receptions", 3999.0, 1, 72, [("Tiered Celebration Cake (3 kg)", 1), ("Assorted Sweets Box (250g)", 10)]),
+        ("Prasadam & Savoury Pack", "1 Assorted Sweets Box + 1 Assorted Eggless Savouries Box (100% eggless).", "religious_community", 299.0, 25, 48, [("Assorted Sweets Box (250g)", 1), ("Assorted Eggless Savouries Box (250g)", 1)]),
+        ("Celebration Party Pack", "1 Classic Cake (1 kg) + 10 Veg Puffs + 10 Soft Drinks.", "birthday_anniversary", 1050.0, 1, 48, [("Classic Cake (1 kg)", 1), ("Veg Puff", 10), ("Soft Drink (300ml)", 10)]),
     ]
 
     added_products = 0

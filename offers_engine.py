@@ -10,6 +10,7 @@ Rules:
 
 from __future__ import annotations
 
+from datetime import date
 from decimal import Decimal, ROUND_HALF_UP
 
 from festivals import is_solemn_day
@@ -130,6 +131,92 @@ def check_offer_below_cost(con, offer: dict) -> str | None:
     return None
 
 
+def festival_status_for_offer(con, offer: dict, day_iso: str) -> tuple[bool, str | None]:
+    """Return (ended, relevant_festival_end_date) for an offer tied to a festival_key.
+
+    Rules:
+    - Offers without a `festival_key` (general, birthday, custom event) return (False, None).
+    - Looks up enabled rows in `festival_dates` for `theme_key = offer['festival_key']`.
+      If none exist, returns (False, None).
+    - Matches the festival occurrence for this offer:
+      1. Any enabled occurrence overlapping [offer.start_date, offer.end_date].
+         It is ended once that festival occurrence's end_date < day_iso.
+      2. Otherwise, if an occurrence ended within 30 days before offer.start_date and
+         no upcoming occurrence starts within 45 days after offer.end_date, treat it
+         as a leftover offer from that finished festival.
+    """
+    fkey = (offer.get("festival_key") or "").strip()
+    if not fkey:
+        return False, None
+
+    rows = con.execute(
+        """SELECT start_date, end_date
+           FROM festival_dates
+           WHERE theme_key = ? AND is_enabled = 1
+           ORDER BY start_date ASC""",
+        (fkey,),
+    ).fetchall()
+    if not rows:
+        return False, None
+
+    o_start = offer.get("start_date") or day_iso
+    o_end = offer.get("end_date") or day_iso
+
+    overlapping = [r for r in rows if r["start_date"] <= o_end and r["end_date"] >= o_start]
+    if overlapping:
+        fest_end = max(r["end_date"] for r in overlapping)
+        return fest_end < day_iso, fest_end
+
+    try:
+        d_o_start = date.fromisoformat(o_start)
+        d_o_end = date.fromisoformat(o_end)
+    except ValueError:
+        return False, None
+
+    recent_past = None
+    upcoming_soon = False
+    for r in rows:
+        try:
+            d_fs = date.fromisoformat(r["start_date"])
+            d_fe = date.fromisoformat(r["end_date"])
+        except ValueError:
+            continue
+        if d_fe < d_o_start and (d_o_start - d_fe).days <= 30:
+            recent_past = r["end_date"]
+        if d_fs > d_o_end and (d_fs - d_o_end).days <= 45:
+            upcoming_soon = True
+
+    if recent_past and not upcoming_soon:
+        return recent_past < day_iso, recent_past
+    return False, None
+
+
+def is_offer_festival_ended(con, offer: dict, day_iso: str) -> bool:
+    """Return True once the offer's tagged festival has finished."""
+    ended, _ = festival_status_for_offer(con, offer, day_iso)
+    return ended
+
+
+def is_offer_product_available(con, offer: dict, day_iso: str) -> bool:
+    """Return False if an offer targets a specific product that is missing or outside its dates."""
+    pid = offer.get("product_id")
+    if pid is None:
+        return True
+    row = con.execute(
+        "SELECT available_from, available_to FROM products WHERE id=?",
+        (pid,),
+    ).fetchone()
+    if row is None:
+        return False
+    af = row["available_from"]
+    at = row["available_to"]
+    if af and af > day_iso:
+        return False
+    if at and at < day_iso:
+        return False
+    return True
+
+
 def compute_auto_offers(
     con,
     picked: list[tuple[dict, int]],
@@ -188,6 +275,8 @@ def compute_auto_offers(
     candidates = []
     for row in offer_rows:
         offer = dict(row)
+        if is_offer_festival_ended(con, offer, day_iso):
+            continue
         is_bday = bool(offer.get("is_birthday"))
         # Birthday offers are strictly Star-only, exact birth day & month, and once per year.
         if is_bday:

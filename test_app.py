@@ -5174,3 +5174,290 @@ def test_all_17_festival_themes_and_auto_2027_dates(auth_client):
     no_anim_html = app.test_client().get("/").data.decode("utf-8")
     assert "theme-new_year" in no_anim_html
     assert "fest-ambient-layer" not in no_anim_html
+
+
+def test_festival_offer_auto_removed_after_festival_ends(auth_client):
+    """Festival-tagged offers disappear and stop applying once the festival's end date passes."""
+    from datetime import date, timedelta
+    from offers_engine import festival_status_for_offer, is_offer_festival_ended
+
+    c, app = auth_client
+    con = sqlite3.connect(app.config["DB"])
+    con.row_factory = sqlite3.Row
+
+    # Ensure a product exists
+    post_with_csrf(
+        c,
+        "/products",
+        {"name": "Plum Cake Test", "cost": "100", "price": "300", "stock": "10"},
+        page="/products",
+    )
+    prod = dict(con.execute("SELECT * FROM products WHERE name='Plum Cake Test'").fetchone())
+
+    # 1. Direct unit checks against Christmas 2026 (2026-12-24..2026-12-26)
+    xmas_offer = {
+        "festival_key": "christmas",
+        "start_date": "2026-12-24",
+        "end_date": "2027-01-07",
+    }
+    assert is_offer_festival_ended(con, xmas_offer, "2026-12-25") is False
+    assert is_offer_festival_ended(con, xmas_offer, "2026-12-26") is False
+    ended, fest_end = festival_status_for_offer(con, xmas_offer, "2026-12-27")
+    assert ended is True and fest_end == "2026-12-26"
+    assert is_offer_festival_ended(con, xmas_offer, "2027-01-02") is True
+
+    # Leftover offer starting right after Christmas ended is also flagged ended
+    leftover_xmas = {
+        "festival_key": "christmas",
+        "start_date": "2026-12-27",
+        "end_date": "2027-01-07",
+    }
+    assert is_offer_festival_ended(con, leftover_xmas, "2027-01-02") is True
+
+    # Upcoming festival offer (before Sankranti 2027-01-14..2027-01-17) stays active
+    sankranti_early = {
+        "festival_key": "sankranti",
+        "start_date": "2026-12-26",
+        "end_date": "2027-01-07",
+    }
+    assert is_offer_festival_ended(con, sankranti_early, "2027-01-02") is False
+
+    # General / non-festival offer is never auto-ended by festival dates
+    assert is_offer_festival_ended(con, {"festival_key": None, "start_date": "2026-12-24", "end_date": "2027-01-07"}, "2027-01-02") is False
+
+    # 2. Insert a past-festival offer whose own end_date is still in the future (today + 5d)
+    today = date.today()
+    past_start = (today - timedelta(days=5)).isoformat()
+    past_end = (today - timedelta(days=2)).isoformat()
+    future_end = (today + timedelta(days=5)).isoformat()
+
+    con.execute(
+        """INSERT INTO festival_dates(
+               theme_key, year, name, religion, start_date, end_date,
+               may_shift_lunar, is_solemn, is_enabled, special_suggestion, special_dietary
+           ) VALUES('test_fest', ?, 'Test Ended Festival', 'Other', ?, ?, 0, 0, 1, '', 'eggless')""",
+        (today.year, past_start, past_end),
+    )
+    con.execute(
+        """INSERT INTO offers(
+               name, offer_type, value, product_id, festival_key, star_only,
+               start_date, end_date, is_active, created_at
+           ) VALUES('Expired Festival Offer', 'flat', 40.0, ?, 'test_fest', 1, ?, ?, 1, ?)""",
+        (prod["id"], past_start, future_end, f"{today.isoformat()}T09:00:00"),
+    )
+    con.execute(
+        """INSERT INTO offers(
+               name, offer_type, value, product_id, festival_key, star_only,
+               start_date, end_date, is_active, created_at
+           ) VALUES('General Active Offer', 'flat', 20.0, ?, NULL, 0, ?, ?, 1, ?)""",
+        (prod["id"], today.isoformat(), future_end, f"{today.isoformat()}T09:00:00"),
+    )
+    con.commit()
+
+    # Engine must skip the ended festival offer and apply only the general offer
+    res = compute_auto_offers(con, [(prod, 1)], True, today.isoformat(), True)
+    applied_names = {a["name"] for a in res["applied"]}
+    assert "Expired Festival Offer" not in applied_names
+    assert "General Active Offer" in applied_names
+
+    # Customer-facing pages & billing & star events must hide the ended festival offer
+    anon = app.test_client()
+    for path in ("/", "/events", "/shop"):
+        body = anon.get(path).data.decode("utf-8")
+        assert "Expired Festival Offer" not in body
+        if path in ("/", "/events"):
+            assert "General Active Offer" in body
+
+    for owner_path in ("/billing", "/star-events"):
+        body = c.get(owner_path).data.decode("utf-8")
+        assert "Expired Festival Offer" not in body
+
+    # /offers shows 'Festival ended' and allows one-click cleanup via action=delete_ended
+    offers_html = c.get("/offers").data.decode("utf-8")
+    assert "Expired Festival Offer" in offers_html
+    assert "Festival ended" in offers_html
+    assert "Remove ended offers (1)" in offers_html
+
+    post_with_csrf(c, "/offers", {"action": "delete_ended"}, page="/offers", follow_redirects=True)
+    remaining = {r[0] for r in con.execute("SELECT name FROM offers").fetchall()}
+    assert "Expired Festival Offer" not in remaining
+    assert "General Active Offer" in remaining
+    con.close()
+
+
+def test_kalyani_qa_sheet_all_7_bugs_fixed(auth_client):
+    """Covers BUG_01..BUG_07, TC_15 (-1 and 1.5), and TC_22 from Kalyani's QA spreadsheet."""
+    from datetime import datetime, timedelta, timezone
+    from app import IST, create_app, now_ist
+
+    c, app = auth_client
+    db_path = app.config["DB"]
+    con = sqlite3.connect(db_path)
+    con.row_factory = sqlite3.Row
+
+    # Seed products & combos (including legacy "(Placeholder price)" text for BUG_02)
+    con.execute(
+        "INSERT INTO products(name, cost, price, stock, menu_group, description) VALUES(?,?,?,?,?,?)",
+        ("Veg Puff", 10, 20, 42, "for_1", "Flaky puff. (Placeholder price)"),
+    )
+    con.execute(
+        "INSERT INTO products(name, cost, price, stock, menu_group, description) VALUES(?,?,?,?,?,?)",
+        ("Milk Bread", 20, 40, 10, "for_1", "Soft bread."),
+    )
+    puff_id = con.execute("SELECT id FROM products WHERE name='Veg Puff'").fetchone()[0]
+    bread_id = con.execute("SELECT id FROM products WHERE name='Milk Bread'").fetchone()[0]
+
+    today_str = now_ist().date().isoformat()
+    con.execute(
+        "INSERT INTO combos(name, description, menu_scope, menu_group, combo_price, min_qty, notice_hours, is_active, created_at) "
+        "VALUES('Quick Puff & Coffee', 'Puff combo. (Placeholder price)', 'regular', 'for_1', 70, 1, 0, 1, ?)",
+        (f"{today_str}T10:00:00",),
+    )
+    c1 = con.execute("SELECT last_insert_rowid()").fetchone()[0]
+    con.execute("INSERT INTO combo_items(combo_id, product_id, qty) VALUES(?,?,1)", (c1, puff_id))
+    con.execute(
+        "INSERT INTO combos(name, description, menu_scope, menu_group, combo_price, min_qty, notice_hours, is_active, created_at) "
+        "VALUES('Bread Breakfast Set', 'Morning bread. (Placeholder price)', 'regular', 'for_2', 90, 1, 0, 1, ?)",
+        (f"{today_str}T10:00:00",),
+    )
+    c2 = con.execute("SELECT last_insert_rowid()").fetchone()[0]
+    con.execute("INSERT INTO combo_items(combo_id, product_id, qty) VALUES(?,?,1)", (c2, bread_id))
+
+    # BUG_04: Offer on a product outside its availability window must NOT display on /, /events, /shop
+    past_day = (now_ist().date() - timedelta(days=5)).isoformat()
+    future_day = (now_ist().date() + timedelta(days=5)).isoformat()
+    con.execute(
+        "INSERT INTO products(name, cost, price, stock, menu_group, available_from, available_to) "
+        "VALUES('Seasonal Ghost Cake', 100, 300, 5, 'parties', ?, ?)",
+        (past_day, past_day),
+    )
+    ghost_pid = con.execute("SELECT id FROM products WHERE name='Seasonal Ghost Cake'").fetchone()[0]
+    con.execute(
+        "INSERT INTO offers(name, offer_type, value, product_id, start_date, end_date, is_active, created_at) "
+        "VALUES('Hidden Cake Offer', 'flat', 40, ?, ?, ?, 1, ?)",
+        (ghost_pid, past_day, future_day, f"{today_str}T09:00:00"),
+    )
+    con.commit()
+
+    # Re-run create_app on same DB to verify startup cleanup strips "(Placeholder price)" (BUG_02)
+    import os
+    old_db_env = os.environ.get("BAKERY_DB")
+    os.environ["BAKERY_DB"] = db_path
+    try:
+        app2 = create_app()
+        app2.config["TESTING"] = True
+        app2.config["SECRET_KEY"] = app.config["SECRET_KEY"]
+    finally:
+        if old_db_env is None:
+            os.environ.pop("BAKERY_DB", None)
+        else:
+            os.environ["BAKERY_DB"] = old_db_env
+    anon = app2.test_client()
+    assert anon.get("/shop").status_code == 200
+    assert "Placeholder price" not in (
+        con.execute("SELECT description FROM products WHERE id=?", (puff_id,)).fetchone()[0] or ""
+    )
+    assert "Placeholder price" not in (
+        con.execute("SELECT description FROM combos WHERE id=?", (c1,)).fetchone()[0] or ""
+    )
+
+    # BUG_01 (TC_02 & TC_03): Search filters BOTH products AND combos; random text shows no-results
+    for q in ("puff", "PUFF"):
+        html = anon.get(f"/shop?q={q}").data.decode("utf-8")
+        assert "Veg Puff" in html
+        assert "Quick Puff &amp; Coffee" in html
+        assert "Milk Bread" not in html
+        assert "Bread Breakfast Set" not in html
+        assert "Placeholder price" not in html  # BUG_02
+        assert 'id="menu-results"' in html and "scrollIntoView" in html  # BUG_03
+
+    empty_html = anon.get("/shop?q=xyz123").data.decode("utf-8")
+    assert "Veg Puff" not in empty_html
+    assert "Quick Puff &amp; Coffee" not in empty_html
+    assert "Bread Breakfast Set" not in empty_html
+    assert "No items found for" in empty_html
+    assert "No results found for" in empty_html
+
+    # BUG_04: Offer on unavailable product is hidden everywhere
+    for path in ("/", "/events", "/shop"):
+        assert "Hidden Cake Offer" not in anon.get(path).data.decode("utf-8")
+
+    # BUG_06: now_ist() matches UTC+05:30 wall clock
+    expected_ist = datetime.now(timezone.utc).astimezone(IST).replace(tzinfo=None)
+    assert abs((now_ist() - expected_ist).total_seconds()) < 5
+
+    # Register & test TC_22 (customer signing in on Owner tab sees friendly explanation)
+    cust_c = app2.test_client()
+    post_with_csrf(
+        cust_c,
+        "/customer/register",
+        {
+            "name": "Kalyani",
+            "email": "kalyani.qa@example.com",
+            "phone": "9000000099",
+            "password": "Password123!",
+            "confirm_password": "Password123!",
+        },
+        page="/customer/register",
+        follow_redirects=True,
+    )
+    post_with_csrf(cust_c, "/logout", {}, page="/shop")
+    owner_tab_login = post_with_csrf(
+        cust_c,
+        "/login",
+        {
+            "card": "owner",
+            "identifier": "kalyani.qa@example.com",
+            "password": "Password123!",
+        },
+        page="/login",
+        follow_redirects=True,
+    ).data.decode("utf-8")
+    assert "You signed in with a customer account" in owner_tab_login
+
+    # TC_15: Cart rejects -1 and 1.5 cleanly
+    post_with_csrf(cust_c, "/cart/add", {"product_id": str(puff_id), "qty": "2"}, page="/shop")
+    for bad_qty in ("-1", "1.5"):
+        resp_bad = post_with_csrf(
+            cust_c,
+            "/cart/update",
+            {"product_id": str(puff_id), "qty": bad_qty},
+            page="/cart",
+            follow_redirects=True,
+        ).data.decode("utf-8")
+        assert "Please enter a valid quantity." in resp_bad
+
+    # BUG_05 + BUG_06 + BUG_07: Long notes wrap, IST shown, "Cash on pickup" NOT duplicated
+    long_note = "A" * 280
+    r_co = post_with_csrf(
+        cust_c,
+        "/checkout",
+        {
+            "fulfillment_type": "pickup",
+            "payment_method": "cash_on_pickup",
+            "delivery_phone": "9000000099",
+            "order_notes": long_note,
+        },
+        page="/checkout",
+        follow_redirects=True,
+    )
+    cust_detail = r_co.data.decode("utf-8")
+    bill_id = con.execute("SELECT id FROM bills ORDER BY id DESC LIMIT 1").fetchone()[0]
+    assert "Cash on pickup (Cash on pickup)" not in cust_detail
+    assert "Cash on pickup" in cust_detail
+    assert " IST" in cust_detail
+    assert "wrap-text" in cust_detail
+    assert long_note in cust_detail
+
+    dl_html = cust_c.get(f"/my-orders/{bill_id}/download").data.decode("utf-8")
+    assert "overflow-wrap: anywhere" in dl_html
+    assert " IST" in dl_html
+    assert "Cash on pickup (Cash on pickup)" not in dl_html
+
+    owner_bill = c.get(f"/bills/{bill_id}").data.decode("utf-8")
+    assert "Cash on pickup (Cash on pickup)" not in owner_bill
+    assert " IST" in owner_bill
+    assert "wrap-text" in owner_bill
+    con.close()
+
+

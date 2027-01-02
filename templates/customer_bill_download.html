@@ -5,7 +5,7 @@
   <title>{{ bakery_name }} — Bill #{{ bill.id }}</title>
   <style>
     body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: #1f2233; margin: 24px; background: #fff; }
-    .receipt { max-width: 560px; margin: 0 auto; border: 1px solid #cfd6df; border-radius: 10px; padding: 20px; }
+    .receipt { max-width: 560px; margin: 0 auto; border: 1px solid #cfd6df; border-radius: 10px; padding: 20px; overflow-wrap: anywhere; word-break: break-word; }
     .head { text-align: center; border-bottom: 2px dashed #9aa4b2; padding-bottom: 12px; margin-bottom: 14px; }
     .head h1 { margin: 0 0 4px; font-size: 1.4rem; }
     .caption { font-size: 0.78rem; letter-spacing: 0.06em; color: #382e70; font-weight: 600; }
@@ -35,7 +35,7 @@
     <div class="meta">
       <span><strong>Bill #:</strong> {{ bill.id }}</span>
       <span><strong>Date:</strong> {{ bill.day }}</span>
-      <span><strong>Time:</strong> {{ bill.created_at[11:16] }}</span>
+      <span><strong>Time:</strong> {{ bill.created_at[11:16] }} IST</span>
     </div>
     <div class="meta">
       <span><strong>Customer:</strong> {{ bill.customer_name or 'Customer' }}</span>
@@ -43,12 +43,15 @@
     </div>
     <div class="meta">
       <span><strong>Status:</strong> {{ order_status_labels.get(bill.order_status, bill.order_status) }}</span>
-      <span><strong>Payment:</strong> {{ payment_status_labels.get(bill.payment_status, bill.payment_status) }}</span>
+      {% set pay_status_lbl = payment_status_labels.get(bill.payment_status, bill.payment_status) %}
+      {% set pay_method_lbl = 'Razorpay' if bill.payment_method == 'razorpay' else 'Cash on pickup' if bill.payment_method == 'cash_on_pickup' else 'Cash' %}
+      <span><strong>Payment:</strong> {{ pay_status_lbl }}{% if pay_method_lbl|lower != pay_status_lbl|lower %} ({{ pay_method_lbl }}){% endif %}</span>
     </div>
     {% if bill.is_preorder and bill.scheduled_for %}<div style="font-size:0.88rem; margin:6px 0;"><strong>Event Pre-Order For:</strong> {{ bill.scheduled_for|replace('T', ' ') }}</div>{% endif %}
     {% if bill.refund_status in ('pending', 'completed') %}<div style="font-size:0.88rem; margin:6px 0;"><strong>Refund ({{ bill.refund_status|title }}):</strong> {{ bill.refund_due_amount | inr }}</div>{% endif %}
-    {% if bill.delivery_address %}<div style="font-size:0.88rem; margin:6px 0;"><strong>Address:</strong> {{ bill.delivery_address }}</div>{% endif %}
+    {% if bill.delivery_address %}<div style="font-size:0.88rem; margin:6px 0; overflow-wrap:anywhere; word-break:break-word;"><strong>Address:</strong> {{ bill.delivery_address }}</div>{% endif %}
     {% if bill.delivery_phone %}<div style="font-size:0.88rem; margin:6px 0;"><strong>Phone:</strong> {{ bill.delivery_phone }}</div>{% endif %}
+    {% if bill.order_notes %}<div style="font-size:0.88rem; margin:6px 0; overflow-wrap:anywhere; word-break:break-word;"><strong>Notes:</strong> {{ bill.order_notes }}</div>{% endif %}
     {% if bill.razorpay_payment_id %}<div style="font-size:0.88rem; margin:6px 0;"><strong>Payment Ref:</strong> {{ bill.razorpay_payment_id }}</div>{% endif %}
     <table>
       <thead>

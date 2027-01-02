@@ -28,14 +28,15 @@
   <div class="receipt-meta">
     <span><strong>Order #:</strong> {{ bill.id }}</span>
     <span><strong>Date:</strong> {{ bill.day }}</span>
-    <span><strong>Time:</strong> {{ bill.created_at[11:16] }}</span>
+    <span><strong>Time:</strong> {{ bill.created_at[11:16] }} IST</span>
   </div>
   <div class="receipt-meta" style="margin-top:-4px;">
     <span><strong>Fulfillment:</strong> {{ fulfillment_labels.get(bill.fulfillment_type, bill.fulfillment_type) }}</span>
     <span>
       <strong>Payment:</strong>
-      {{ payment_status_labels.get(bill.payment_status, bill.payment_status) }}
-      ({{ 'Razorpay' if bill.payment_method == 'razorpay' else 'Cash on pickup' if bill.payment_method == 'cash_on_pickup' else 'Cash' }})
+      {% set pay_status_lbl = payment_status_labels.get(bill.payment_status, bill.payment_status) %}
+      {% set pay_method_lbl = 'Razorpay' if bill.payment_method == 'razorpay' else 'Cash on pickup' if bill.payment_method == 'cash_on_pickup' else 'Cash' %}
+      {{ pay_status_lbl }}{% if pay_method_lbl|lower != pay_status_lbl|lower %} ({{ pay_method_lbl }}){% endif %}
     </span>
   </div>
   {% if bill.is_preorder and bill.scheduled_for %}
@@ -53,13 +54,13 @@
     </div>
   {% endif %}
   {% if bill.delivery_address %}
-    <div style="font-size:0.88rem; margin-bottom:8px;"><strong>Delivery address:</strong> {{ bill.delivery_address }}</div>
+    <div class="wrap-text" style="font-size:0.88rem; margin-bottom:8px;"><strong>Delivery address:</strong> {{ bill.delivery_address }}</div>
   {% endif %}
   {% if bill.delivery_phone %}
     <div style="font-size:0.88rem; margin-bottom:8px;"><strong>Phone:</strong> {{ bill.delivery_phone }}</div>
   {% endif %}
   {% if bill.order_notes %}
-    <div style="font-size:0.88rem; margin-bottom:8px;"><strong>Notes:</strong> {{ bill.order_notes }}</div>
+    <div class="wrap-text" style="font-size:0.88rem; margin-bottom:8px;"><strong>Notes:</strong> {{ bill.order_notes }}</div>
   {% endif %}
   {% if bill.is_bulk_request %}
     <div class="flash {{ 'info' if bill.approval_status == 'pending' else 'success' if bill.approval_status == 'approved' else 'error' }}" style="font-size:0.9rem;">

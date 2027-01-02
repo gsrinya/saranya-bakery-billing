@@ -11,6 +11,11 @@
   &#9888; {{ offer.below_cost_warning }}
 </div>
 {% endif %}
+{% if offer.festival_ended %}
+<div class="flash info" role="note">
+  That festival already ended{% if offer.festival_end_date %} on <strong>{{ offer.festival_end_date }}</strong>{% endif %}, so this offer is currently hidden and will not apply to orders.
+</div>
+{% endif %}
 
 <div class="card" style="max-width: 760px;">
   <p class="muted" style="margin-top:0;">Past bills keep their saved offer names and discounts even after you edit or pause this offer.</p>

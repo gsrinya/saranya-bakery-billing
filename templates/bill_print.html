@@ -34,7 +34,7 @@
   <div class="receipt-meta">
     <span><strong>Bill #:</strong> {{ bill.id }}</span>
     <span><strong>Date:</strong> {{ bill.day }}</span>
-    <span><strong>Time:</strong> {{ bill.created_at[11:16] }}</span>
+    <span><strong>Time:</strong> {{ bill.created_at[11:16] }} IST</span>
   </div>
   <div class="receipt-meta" style="margin-top:-4px;">
     <span>
@@ -153,8 +153,9 @@
     <div><strong>Fulfillment:</strong> {{ fulfillment_labels.get(bill.fulfillment_type, bill.fulfillment_type) }}</div>
     <div>
       <strong>Payment:</strong>
-      {{ payment_status_labels.get(bill.payment_status, bill.payment_status) }}
-      ({{ 'Razorpay' if bill.payment_method == 'razorpay' else 'Cash on pickup' if bill.payment_method == 'cash_on_pickup' else 'Cash' }})
+      {% set pay_status_lbl = payment_status_labels.get(bill.payment_status, bill.payment_status) %}
+      {% set pay_method_lbl = 'Razorpay' if bill.payment_method == 'razorpay' else 'Cash on pickup' if bill.payment_method == 'cash_on_pickup' else 'Cash' %}
+      {{ pay_status_lbl }}{% if pay_method_lbl|lower != pay_status_lbl|lower %} ({{ pay_method_lbl }}){% endif %}
       {% if bill.razorpay_payment_id %}<span class="muted"> · Ref: {{ bill.razorpay_payment_id }}</span>{% endif %}
     </div>
     {% if bill.is_preorder and bill.scheduled_for %}
@@ -164,8 +165,8 @@
       <div><strong>Cancelled by:</strong> {{ bill.cancelled_by|title }}</div>
     {% endif %}
     {% if bill.delivery_phone %}<div><strong>Contact phone:</strong> {{ bill.delivery_phone }}</div>{% endif %}
-    {% if bill.delivery_address %}<div><strong>Delivery address:</strong> {{ bill.delivery_address }}</div>{% endif %}
-    {% if bill.order_notes %}<div><strong>Customer notes:</strong> {{ bill.order_notes }}</div>{% endif %}
+    {% if bill.delivery_address %}<div class="wrap-text"><strong>Delivery address:</strong> {{ bill.delivery_address }}</div>{% endif %}
+    {% if bill.order_notes %}<div class="wrap-text"><strong>Customer notes:</strong> {{ bill.order_notes }}</div>{% endif %}
     {% if bill.refund_status == 'pending' %}
       <div class="loss" style="margin-top:4px;"><strong>Refund Due: {{ bill.refund_due_amount|inr }}</strong> — handle refund manually and mark done below.</div>
     {% elif bill.refund_status == 'completed' %}

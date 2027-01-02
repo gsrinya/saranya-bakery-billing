@@ -17,6 +17,7 @@
 
 <p class="muted" style="margin-top:-4px;">
   Offers apply automatically during billing within their start/end dates.
+  Festival-tagged offers are automatically hidden and stopped once the festival finishes.
   Rule: <strong>{{ 'Multiple offers can stack' if settings.allow_offer_stacking else 'One offer per item (highest saving wins)' }}</strong>
   (change in <a href="{{ url_for('settings_page') }}">Settings</a>).
   Old bills never change if you edit or delete an offer later.
@@ -117,7 +118,16 @@
 </div>
 
 <div class="card">
-  <h2 style="margin-top:0;">All offers ({{ offers|length }})</h2>
+  <div class="page-head" style="margin-bottom:10px;">
+    <h2 style="margin:0;">All offers ({{ offers|length }})</h2>
+    {% if ended_count %}
+    <form method="post" style="margin:0;" data-confirm="Remove all {{ ended_count }} ended offer(s)? Past bills will stay unchanged.">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="action" value="delete_ended">
+      <button type="submit" class="btn-danger btn-sm btn-touch">Remove ended offers ({{ ended_count }})</button>
+    </form>
+    {% endif %}
+  </div>
   {% if offers %}
   <div class="table-wrap">
     <table class="responsive">
@@ -169,6 +179,9 @@
           <td data-label="Status">
             {% if not o.is_active %}
               <span class="badge">Paused</span>
+            {% elif o.festival_ended %}
+              <span class="badge">Festival ended</span>
+              {% if o.festival_end_date %}<div class="muted" style="font-size:0.75rem;">Ended {{ o.festival_end_date }}</div>{% endif %}
             {% elif o.end_date < today_iso %}
               <span class="badge">Ended</span>
             {% elif o.start_date > today_iso %}

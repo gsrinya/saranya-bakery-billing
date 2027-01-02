@@ -1,5 +1,5 @@
 from contextlib import contextmanager
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from functools import wraps
 import hashlib
@@ -42,7 +42,13 @@ from festivals import (
     resolve_active_theme,
 )
 import mailer
-from offers_engine import check_offer_below_cost, compute_auto_offers
+from offers_engine import (
+    check_offer_below_cost,
+    compute_auto_offers,
+    festival_status_for_offer,
+    is_offer_festival_ended,
+    is_offer_product_available,
+)
 import payments
 
 ORDER_STATUS_TRANSITIONS = {
@@ -577,6 +583,19 @@ def to_money(value) -> Decimal:
     return Decimal(str(value)).quantize(PENNY, rounding=ROUND_HALF_UP)
 
 
+IST = timezone(timedelta(hours=5, minutes=30))
+
+
+def now_ist() -> datetime:
+    """Current Indian Standard Time (UTC+05:30) as naive datetime for SQLite storage."""
+    return datetime.now(IST).replace(tzinfo=None)
+
+
+def today_ist() -> date:
+    """Current calendar date in Indian Standard Time (UTC+05:30)."""
+    return now_ist().date()
+
+
 def format_inr(value) -> str:
     """Format a number in Indian rupee notation, e.g. 123456.5 -> ₹1,23,456.50."""
     amount = to_money(value or 0)
@@ -629,12 +648,12 @@ def parse_non_negative_int(raw: str | None) -> int | None:
 
 def parse_iso_day(raw: str | None) -> tuple[str, bool]:
     if not raw:
-        return date.today().isoformat(), True
+        return today_ist().isoformat(), True
     text = raw.strip()
     try:
         parsed = date.fromisoformat(text)
     except ValueError:
-        return date.today().isoformat(), False
+        return today_ist().isoformat(), False
     return parsed.isoformat(), True
 
 
@@ -940,7 +959,7 @@ def notify_restocked_product(con: sqlite3.Connection, pid: int, product_name: st
     ).fetchall()
     if not pending:
         return 0
-    now_iso = datetime.now().isoformat(timespec="seconds")
+    now_iso = now_ist().isoformat(timespec="seconds")
     msg = f"'{product_name}' is back in stock! Order now while fresh."
     for rem in pending:
         con.execute(
@@ -1581,7 +1600,16 @@ def create_app() -> Flask:
 
         con.execute(
             "INSERT OR IGNORE INTO settings(id, updated_at) VALUES(1, ?)",
-            (datetime.now().isoformat(timespec="seconds"),),
+            (now_ist().isoformat(timespec="seconds"),),
+        )
+        # Clean legacy "(Placeholder price)" notes from seeded descriptions safely.
+        con.execute(
+            "UPDATE products SET description = TRIM(REPLACE(description, '(Placeholder price)', '')) "
+            "WHERE description LIKE '%(Placeholder price)%'"
+        )
+        con.execute(
+            "UPDATE combos SET description = TRIM(REPLACE(description, '(Placeholder price)', '')) "
+            "WHERE description LIKE '%(Placeholder price)%'"
         )
         setting_cols = {r[1] for r in con.execute("PRAGMA table_info(settings)").fetchall()}
         if "theme_mode" not in setting_cols:
@@ -1690,12 +1718,12 @@ def create_app() -> Flask:
 
     def get_window_bounds(settings: dict) -> tuple[str, str]:
         window_days = int(settings["category_window_days"])
-        today = date.today()
+        today = today_ist()
         start = today - timedelta(days=window_days - 1)
         return start.isoformat(), today.isoformat()
 
     def get_active_star_subscription(con: sqlite3.Connection, cid: int, on_day: str | None = None) -> dict | None:
-        day_str = on_day or date.today().isoformat()
+        day_str = on_day or today_ist().isoformat()
         row = con.execute(
             """SELECT * FROM star_subscriptions
                WHERE customer_id = ? AND status = 'active'
@@ -1801,7 +1829,7 @@ def create_app() -> Flask:
                     env_user,
                     generate_password_hash(env_pass),
                     env_email,
-                    datetime.now().isoformat(timespec="seconds"),
+                    now_ist().isoformat(timespec="seconds"),
                 ),
             )
 
@@ -2002,7 +2030,7 @@ def create_app() -> Flask:
         """Compute live server-side cart totals and active offers (never trusts client prices)."""
         cart = get_cart_dict()
         combo_cart = get_combo_cart_dict()
-        today_iso = date.today().isoformat()
+        today_iso = today_ist().isoformat()
         settings = get_settings(con)
         solemn = is_solemn_day(con, today_iso)
         online_tax = application.config["ONLINE_TAX_PERCENT"]
@@ -2191,7 +2219,7 @@ def create_app() -> Flask:
         applied_offers: list[dict] = []
         if picked:
             cid = int(customer_summary["id"]) if customer_summary and customer_summary.get("id") else None
-            redeemed_bday = get_redeemed_birthday_offer_ids(con, cid, date.today().year)
+            redeemed_bday = get_redeemed_birthday_offer_ids(con, cid, today_ist().year)
             offer_res = compute_auto_offers(
                 con,
                 picked,
@@ -2317,7 +2345,7 @@ def create_app() -> Flask:
             return
         raw_token = secrets.token_urlsafe(32)
         token_hash = hash_reset_token(raw_token)
-        now = datetime.now()
+        now = now_ist()
         ttl = int(application.config["RESET_TOKEN_MINUTES"])
         expires_at = (now + timedelta(minutes=ttl)).isoformat(timespec="seconds")
         with transaction(con):
@@ -2368,7 +2396,7 @@ def create_app() -> Flask:
             expires_at = datetime.fromisoformat(row["expires_at"])
         except ValueError:
             return None
-        if datetime.now() > expires_at:
+        if now_ist() > expires_at:
             return None
         return row
 
@@ -2381,7 +2409,7 @@ def create_app() -> Flask:
 
     @application.context_processor
     def inject_template_helpers():
-        today_iso = date.today().isoformat()
+        today_iso = today_ist().isoformat()
         active_theme = None
         user_row = None
         try:
@@ -2640,7 +2668,7 @@ def create_app() -> Flask:
             expires_at = datetime.fromisoformat(row["expires_at"])
         except ValueError:
             return None
-        if datetime.now() > expires_at:
+        if now_ist() > expires_at:
             return None
         return row
 
@@ -2714,7 +2742,7 @@ def create_app() -> Flask:
                                 username,
                                 generate_password_hash(password),
                                 email_val,
-                                datetime.now().isoformat(timespec="seconds"),
+                                now_ist().isoformat(timespec="seconds"),
                             ),
                         )
                 except sqlite3.IntegrityError:
@@ -2815,7 +2843,7 @@ def create_app() -> Flask:
                                 username,
                                 generate_password_hash(password),
                                 email_val,
-                                datetime.now().isoformat(timespec="seconds"),
+                                now_ist().isoformat(timespec="seconds"),
                             ),
                         )
                 except sqlite3.IntegrityError:
@@ -2854,7 +2882,7 @@ def create_app() -> Flask:
                 flash("Invite expiry must be between 1 and 72 hours.", "error")
             else:
                 raw_token = secrets.token_urlsafe(32)
-                now = datetime.now()
+                now = now_ist()
                 expires_at = (now + timedelta(hours=hours)).isoformat(timespec="seconds")
                 with transaction(con):
                     con.execute(
@@ -2874,7 +2902,7 @@ def create_app() -> Flask:
                 new_invite_expires = expires_at.replace("T", " ")[:16]
                 flash("One-time owner invite created. Copy it now — it will not be shown again.", "success")
 
-        now_iso = datetime.now().isoformat(timespec="seconds")
+        now_iso = now_ist().isoformat(timespec="seconds")
         rows = con.execute(
             """SELECT oi.*, creator.username AS created_by_name, used.username AS used_by_name
                FROM owner_invites oi
@@ -2907,7 +2935,7 @@ def create_app() -> Flask:
     @owner_required
     def revoke_owner_invite(invite_id: int):
         con = get_db()
-        now_iso = datetime.now().isoformat(timespec="seconds")
+        now_iso = now_ist().isoformat(timespec="seconds")
         with transaction(con):
             cur = con.execute(
                 "UPDATE owner_invites SET revoked_at=? "
@@ -2945,7 +2973,7 @@ def create_app() -> Flask:
             elif password != confirm:
                 flash("Passwords do not match.", "error")
             else:
-                now_iso = datetime.now().isoformat(timespec="seconds")
+                now_iso = now_ist().isoformat(timespec="seconds")
                 try:
                     with transaction(con):
                         # Atomically claim the invite FIRST so two people cannot reuse it
@@ -3073,6 +3101,8 @@ def create_app() -> Flask:
                 dest, was_blocked_next = resolve_post_login_url(user, raw_next)
                 if user["role"] == "owner":
                     flash(f"Welcome back, {user['username']}.", "success")
+                    if active_card == "customer":
+                        flash("You signed in with an owner account, so we opened the Owner Panel.", "info")
                 elif user["role"] == "rider":
                     flash(f"Welcome, {user['display_name'] or user['username']}! Ready for deliveries.", "success")
                     if was_blocked_next:
@@ -3093,6 +3123,11 @@ def create_app() -> Flask:
                     if was_blocked_next:
                         flash(
                             "That page is only for the bakery owner. We've brought you back to the shop.",
+                            "info",
+                        )
+                    elif active_card == "owner":
+                        flash(
+                            "You signed in with a customer account, so we opened the Customer Panel. Use an owner account to open the Owner Panel.",
                             "info",
                         )
                 return redirect(dest)
@@ -3173,7 +3208,7 @@ def create_app() -> Flask:
             elif new_pw != confirm_pw:
                 flash("Passwords do not match.", "error")
             else:
-                now_iso = datetime.now().isoformat(timespec="seconds")
+                now_iso = now_ist().isoformat(timespec="seconds")
                 with transaction(con):
                     con.execute(
                         "UPDATE users SET password_hash=? WHERE id=?",
@@ -3244,7 +3279,7 @@ def create_app() -> Flask:
                     "error",
                 )
             else:
-                now_iso = datetime.now().isoformat(timespec="seconds")
+                now_iso = now_ist().isoformat(timespec="seconds")
                 try:
                     with transaction(con):
                         cust_cur = con.execute(
@@ -3335,7 +3370,7 @@ def create_app() -> Flask:
             elif new_pw != confirm_pw:
                 flash("Passwords do not match.", "error")
             else:
-                now_iso = datetime.now().isoformat(timespec="seconds")
+                now_iso = now_ist().isoformat(timespec="seconds")
                 with transaction(con):
                     con.execute(
                         "UPDATE users SET password_hash=? WHERE id=?",
@@ -3360,7 +3395,7 @@ def create_app() -> Flask:
         """Publicly visible storefront — guests can browse and add to cart; login required at checkout."""
         con = get_db()
         settings = get_settings(con)
-        today_iso = date.today().isoformat()
+        today_iso = today_ist().isoformat()
         active_group = request.args.get("group", "all").strip().lower()
         if active_group != "all" and active_group not in MENU_GROUP_LABELS:
             active_group = "all"
@@ -3385,13 +3420,22 @@ def create_app() -> Flask:
                 or search_low in (p["description"] or "").lower()
             )
         ]
-        combos_public = fetch_combos_enriched(
-            con,
-            menu_scope="regular",
-            only_active=True,
-            menu_group=filter_group,
-            include_cost=False,
-        )
+        combos_public = [
+            c
+            for c in fetch_combos_enriched(
+                con,
+                menu_scope="regular",
+                only_active=True,
+                menu_group=filter_group,
+                include_cost=False,
+            )
+            if (
+                not search_low
+                or search_low in (c.get("name") or "").lower()
+                or search_low in (c.get("description") or "").lower()
+                or search_low in (c.get("items_summary") or "").lower()
+            )
+        ]
         user = get_current_user_row(con)
         customer_summary = None
         is_star = False
@@ -3430,7 +3474,7 @@ def create_app() -> Flask:
                 dict(o)
                 for o in con.execute(
                     """SELECT o.id, o.name, o.offer_type, o.value, o.star_only,
-                              o.is_birthday, o.event_label,
+                              o.is_birthday, o.event_label, o.festival_key, o.product_id,
                               o.combo_qty_a, o.combo_qty_b, o.start_date, o.end_date,
                               p.name AS product_name, pb.name AS combo_product_name
                        FROM offers o
@@ -3440,6 +3484,8 @@ def create_app() -> Flask:
                        ORDER BY o.star_only ASC, o.is_birthday DESC, o.id DESC""",
                     (today_iso, today_iso),
                 ).fetchall()
+                if not is_offer_festival_ended(con, dict(o), today_iso)
+                and is_offer_product_available(con, dict(o), today_iso)
             ]
         )
         cart_thumbs = []
@@ -3480,9 +3526,18 @@ def create_app() -> Flask:
         event_sections = []
         event_summary_cards = []
         if active_group == "other_events":
-            all_bulk_events = fetch_combos_enriched(
-                con, menu_scope="bulk", only_active=True, include_cost=False
-            )
+            all_bulk_events = [
+                item
+                for item in fetch_combos_enriched(
+                    con, menu_scope="bulk", only_active=True, include_cost=False
+                )
+                if (
+                    not search_low
+                    or search_low in (item.get("name") or "").lower()
+                    or search_low in (item.get("description") or "").lower()
+                    or search_low in (item.get("items_summary") or "").lower()
+                )
+            ]
             by_cat: dict[str, list[dict]] = {ckey: [] for ckey, _ in BULK_CATEGORIES}
             for item in all_bulk_events:
                 ck = item.get("bulk_category")
@@ -3589,7 +3644,7 @@ def create_app() -> Flask:
             else:
                 con.execute(
                     "INSERT OR IGNORE INTO wishlists(customer_id, product_id, created_at) VALUES(?,?,?)",
-                    (cid, pid, datetime.now().isoformat(timespec="seconds")),
+                    (cid, pid, now_ist().isoformat(timespec="seconds")),
                 )
                 saved = True
                 msg = f"Saved '{prod['name']}' to your wishlist."
@@ -3617,7 +3672,7 @@ def create_app() -> Flask:
                 con.execute(
                     "INSERT INTO stock_reminders(customer_id, product_id, status, created_at) "
                     "VALUES(?, ?, 'pending', ?)",
-                    (cid, pid, datetime.now().isoformat(timespec="seconds")),
+                    (cid, pid, now_ist().isoformat(timespec="seconds")),
                 )
         except sqlite3.IntegrityError:
             flash(f"You already have a restock reminder set for '{prod['name']}'.", "info")
@@ -3679,7 +3734,7 @@ def create_app() -> Flask:
             flash("Please choose a valid quantity.", "error")
             return redirect(next_url)
 
-        today_iso = date.today().isoformat()
+        today_iso = today_ist().isoformat()
         prod = con.execute(
             "SELECT id, name, stock, available_from, available_to FROM products WHERE id=?",
             (pid,),
@@ -3773,7 +3828,7 @@ def create_app() -> Flask:
         if not pid or qty is None or qty > 500:
             return jsonify({"ok": False, "error": "Invalid item or quantity."}), 400
 
-        today_iso = date.today().isoformat()
+        today_iso = today_ist().isoformat()
         cart = get_cart_dict()
         warning = None
         if qty == 0:
@@ -3981,7 +4036,7 @@ def create_app() -> Flask:
             int(settings.get("preorder_notice_hours", 24)),
             int(summary.get("required_notice_hours", 0) or 0) if summary.get("requires_preorder") else 0,
         )
-        min_preorder_dt = (datetime.now() + timedelta(hours=notice_hours)).replace(second=0, microsecond=0)
+        min_preorder_dt = (now_ist() + timedelta(hours=notice_hours)).replace(second=0, microsecond=0)
         form = {
             "fulfillment_type": "pickup",
             "payment_method": "cash_on_pickup",
@@ -4023,7 +4078,7 @@ def create_app() -> Flask:
                 "scheduled_for": scheduled_raw,
             }
 
-            now_dt = datetime.now()
+            now_dt = now_ist()
             min_allowed_dt = (now_dt + timedelta(hours=notice_hours)).replace(second=0, microsecond=0)
             max_allowed_dt = now_dt + timedelta(days=365)
 
@@ -4057,8 +4112,8 @@ def create_app() -> Flask:
             elif is_preorder and scheduled_dt > max_allowed_dt:
                 flash("Event pre-order date must be within the next 12 months.", "error")
             else:
-                today_iso = date.today().isoformat()
-                now_iso = datetime.now().isoformat(timespec="seconds")
+                today_iso = today_ist().isoformat()
+                now_iso = now_ist().isoformat(timespec="seconds")
                 online_tax = application.config["ONLINE_TAX_PERCENT"]
                 try:
                     with transaction(con):
@@ -4119,7 +4174,7 @@ def create_app() -> Flask:
                             ).fetchone()
                             fresh_sub = get_active_star_subscription(con, cid, today_iso)
                             fresh_is_star = bool(fresh_sub)
-                            redeemed_bday = get_redeemed_birthday_offer_ids(con, cid, date.today().year)
+                            redeemed_bday = get_redeemed_birthday_offer_ids(con, cid, today_ist().year)
                             offer_res = compute_auto_offers(
                                 con,
                                 picked,
@@ -4264,7 +4319,7 @@ def create_app() -> Flask:
                                     line.get("combo_name"),
                                 ),
                             )
-                        cur_year = date.today().year
+                        cur_year = today_ist().year
                         for applied_off in applied_offers_list:
                             if applied_off.get("is_birthday"):
                                 con.execute(
@@ -4496,7 +4551,7 @@ def create_app() -> Flask:
             and bill["order_status"] == "delivered"
             and not bill["delivered_anim_seen_at"]
         ):
-            now_iso = datetime.now().isoformat(timespec="seconds")
+            now_iso = now_ist().isoformat(timespec="seconds")
             with transaction(con):
                 upd = con.execute(
                     "UPDATE bills SET delivered_anim_seen_at=? "
@@ -4554,7 +4609,7 @@ def create_app() -> Flask:
             "SELECT product_id, product_name, qty FROM bill_items WHERE bill_id=? ORDER BY id ASC",
             (bill_id,),
         ).fetchall()
-        today_iso = date.today().isoformat()
+        today_iso = today_ist().isoformat()
         cart = get_cart_dict()
         added_count = 0
         skipped: list[str] = []
@@ -4618,7 +4673,7 @@ def create_app() -> Flask:
         if stars is None or not (1 <= stars <= 5):
             flash("Please choose a rating between 1 and 5 stars.", "error")
             return redirect(return_to)
-        now_iso = datetime.now().isoformat(timespec="seconds")
+        now_iso = now_ist().isoformat(timespec="seconds")
         with transaction(con):
             con.execute(
                 """INSERT INTO order_ratings(bill_id, customer_id, stars, note, created_at, updated_at)
@@ -4638,7 +4693,7 @@ def create_app() -> Flask:
         con = get_db()
         cid = g.user["customer_id"]
         reason = request.form.get("reason", "").strip()[:200]
-        now_iso = datetime.now().isoformat(timespec="seconds")
+        now_iso = now_ist().isoformat(timespec="seconds")
         refund_due = 0.0
         restored_items = 0
         was_paid = False
@@ -4836,7 +4891,7 @@ def create_app() -> Flask:
                 {"ok": False, "error": "Payment signature verification failed. Order remains unpaid."}
             ), 400
 
-        now_iso = datetime.now().isoformat(timespec="seconds")
+        now_iso = now_ist().isoformat(timespec="seconds")
         with transaction(con):
             con.execute(
                 """UPDATE bills
@@ -4930,13 +4985,21 @@ def create_app() -> Flask:
         refund_pending_count = int(
             con.execute("SELECT COUNT(*) FROM bills WHERE customer_id=? AND refund_status='pending'", (cid,)).fetchone()[0]
         )
-        today_iso = date.today().isoformat()
+        today_iso = today_ist().isoformat()
         solemn = is_solemn_day(con, today_iso)
-        active_offer_count = 0 if solemn else int(
-            con.execute(
-                "SELECT COUNT(*) FROM offers WHERE is_active=1 AND start_date<=? AND end_date>=?",
-                (today_iso, today_iso),
-            ).fetchone()[0]
+        active_offer_count = (
+            0
+            if solemn
+            else sum(
+                1
+                for o in con.execute(
+                    "SELECT festival_key, product_id, start_date, end_date FROM offers "
+                    "WHERE is_active=1 AND start_date<=? AND end_date>=?",
+                    (today_iso, today_iso),
+                ).fetchall()
+                if not is_offer_festival_ended(con, dict(o), today_iso)
+                and is_offer_product_available(con, dict(o), today_iso)
+            )
         )
         return render_template(
             "customer_account.html",
@@ -4999,7 +5062,7 @@ def create_app() -> Flask:
             elif not coords_ok:
                 flash("Enter both valid latitude and longitude (or leave both blank).", "error")
             else:
-                now_iso = datetime.now().isoformat(timespec="seconds")
+                now_iso = now_ist().isoformat(timespec="seconds")
                 with transaction(con):
                     existing_cnt = int(
                         con.execute("SELECT COUNT(*) FROM customer_addresses WHERE customer_id=?", (cid,)).fetchone()[0]
@@ -5274,16 +5337,28 @@ def create_app() -> Flask:
         """Public single-link landing page linking to Menu, Bulk Orders, Events & Offers, and Login."""
         con = get_db()
         settings = get_settings(con)
-        today_iso = date.today().isoformat()
+        today_iso = today_ist().isoformat()
         solemn = is_solemn_day(con, today_iso)
         offer_count = 0
+        featured_offer = None
         if not solemn:
-            offer_count = int(
-                con.execute(
-                    "SELECT COUNT(*) FROM offers WHERE is_active = 1 AND start_date <= ? AND end_date >= ?",
+            valid_home_offers = [
+                dict(o)
+                for o in con.execute(
+                    """SELECT o.name, o.offer_type, o.value, o.star_only, o.is_birthday,
+                              o.festival_key, o.product_id, o.start_date, o.end_date,
+                              p.name AS product_name
+                       FROM offers o
+                       LEFT JOIN products p ON p.id = o.product_id
+                       WHERE o.is_active = 1 AND o.start_date <= ? AND o.end_date >= ?
+                       ORDER BY o.star_only ASC, o.id DESC""",
                     (today_iso, today_iso),
-                ).fetchone()[0]
-            )
+                ).fetchall()
+                if not is_offer_festival_ended(con, dict(o), today_iso)
+                and is_offer_product_available(con, dict(o), today_iso)
+            ]
+            offer_count = len(valid_home_offers)
+            featured_offer = valid_home_offers[0] if valid_home_offers else None
         combo_count = int(
             con.execute(
                 "SELECT COUNT(*) FROM combos WHERE menu_scope = 'regular' AND is_active = 1"
@@ -5311,18 +5386,6 @@ def create_app() -> Flask:
                 int(r[0])
                 for r in con.execute("SELECT product_id FROM wishlists WHERE customer_id=?", (cid,)).fetchall()
             }
-        featured_offer = None
-        if not solemn:
-            fo = con.execute(
-                """SELECT o.name, o.offer_type, o.value, o.star_only, o.is_birthday,
-                          p.name AS product_name
-                   FROM offers o
-                   LEFT JOIN products p ON p.id = o.product_id
-                   WHERE o.is_active=1 AND o.start_date<=? AND o.end_date>=?
-                   ORDER BY o.star_only ASC, o.id DESC LIMIT 1""",
-                (today_iso, today_iso),
-            ).fetchone()
-            featured_offer = dict(fo) if fo else None
         featured_products = [
             dict(p)
             for p in con.execute(
@@ -5352,7 +5415,7 @@ def create_app() -> Flask:
         """Public, customer-safe Events & Offers page (zero cost, profit, or customer PII)."""
         con = get_db()
         settings = get_settings(con)
-        today_iso = date.today().isoformat()
+        today_iso = today_ist().isoformat()
         solemn = is_solemn_day(con, today_iso)
         active_offers = (
             []
@@ -5361,7 +5424,8 @@ def create_app() -> Flask:
                 dict(o)
                 for o in con.execute(
                     """SELECT o.id, o.name, o.offer_type, o.value, o.star_only,
-                              o.is_birthday, o.event_label, o.combo_qty_a, o.combo_qty_b,
+                              o.is_birthday, o.event_label, o.festival_key, o.product_id,
+                              o.combo_qty_a, o.combo_qty_b,
                               o.start_date, o.end_date,
                               p.name AS product_name, pb.name AS combo_product_name
                        FROM offers o
@@ -5371,6 +5435,8 @@ def create_app() -> Flask:
                        ORDER BY o.star_only ASC, o.is_birthday DESC, o.id DESC""",
                     (today_iso, today_iso),
                 ).fetchall()
+                if not is_offer_festival_ended(con, dict(o), today_iso)
+                and is_offer_product_available(con, dict(o), today_iso)
             ]
         )
         upcoming_offers = (
@@ -5380,7 +5446,8 @@ def create_app() -> Flask:
                 dict(o)
                 for o in con.execute(
                     """SELECT o.id, o.name, o.offer_type, o.value, o.star_only,
-                              o.is_birthday, o.event_label, o.start_date, o.end_date,
+                              o.is_birthday, o.event_label, o.festival_key,
+                              o.start_date, o.end_date,
                               p.name AS product_name
                        FROM offers o
                        LEFT JOIN products p ON p.id = o.product_id
@@ -5389,6 +5456,7 @@ def create_app() -> Flask:
                        LIMIT 12""",
                     (today_iso,),
                 ).fetchall()
+                if not is_offer_festival_ended(con, dict(o), today_iso)
             ]
         )
         upcoming_festivals = [
@@ -5422,7 +5490,7 @@ def create_app() -> Flask:
     def billing():
         con = get_db()
         settings = get_settings(con)
-        today_iso = date.today().isoformat()
+        today_iso = today_ist().isoformat()
         all_products = con.execute(
             "SELECT * FROM products ORDER BY name COLLATE NOCASE"
         ).fetchall()
@@ -5447,15 +5515,19 @@ def create_app() -> Flask:
         active_offers = (
             []
             if solemn
-            else con.execute(
-                """SELECT o.*, p.name AS product_name, pb.name AS combo_product_name
-                   FROM offers o
-                   LEFT JOIN products p ON p.id = o.product_id
-                   LEFT JOIN products pb ON pb.id = o.combo_product_id
-                   WHERE o.is_active = 1 AND o.start_date <= ? AND o.end_date >= ?
-                   ORDER BY o.star_only DESC, o.id DESC""",
-                (today_iso, today_iso),
-            ).fetchall()
+            else [
+                o
+                for o in con.execute(
+                    """SELECT o.*, p.name AS product_name, pb.name AS combo_product_name
+                       FROM offers o
+                       LEFT JOIN products p ON p.id = o.product_id
+                       LEFT JOIN products pb ON pb.id = o.combo_product_id
+                       WHERE o.is_active = 1 AND o.start_date <= ? AND o.end_date >= ?
+                       ORDER BY o.star_only DESC, o.id DESC""",
+                    (today_iso, today_iso),
+                ).fetchall()
+                if not is_offer_festival_ended(con, dict(o), today_iso)
+            ]
         )
 
         if request.method == "POST":
@@ -5572,7 +5644,7 @@ def create_app() -> Flask:
                     ]
                     picked_combo_lines.extend(expand_combo_for_bill(combo, comp_rows, cqty))
 
-            now = datetime.now()
+            now = now_ist()
             day_iso = now.date().isoformat()
             created_at = now.isoformat(timespec="seconds")
 
@@ -6027,7 +6099,7 @@ def create_app() -> Flask:
             flash("Invalid order status selected.", "error")
             return redirect(return_to)
 
-        now_iso = datetime.now().isoformat(timespec="seconds")
+        now_iso = now_ist().isoformat(timespec="seconds")
         restored_items = 0
         was_paid_on_cancel = False
 
@@ -6137,7 +6209,7 @@ def create_app() -> Flask:
     def mark_order_refund_done(bill_id: int):
         con = get_db()
         return_to = safe_next_url(request.form.get("next"), url_for("admin_orders"))
-        now_iso = datetime.now().isoformat(timespec="seconds")
+        now_iso = now_ist().isoformat(timespec="seconds")
         with transaction(con):
             bill = con.execute(
                 "SELECT id, order_source, refund_status, refund_due_amount FROM bills WHERE id=?",
@@ -6168,7 +6240,7 @@ def create_app() -> Flask:
     def mark_cash_order_paid(bill_id: int):
         con = get_db()
         return_to = safe_next_url(request.form.get("next"), url_for("admin_orders"))
-        now_iso = datetime.now().isoformat(timespec="seconds")
+        now_iso = now_ist().isoformat(timespec="seconds")
 
         with transaction(con):
             bill = con.execute(
@@ -6258,7 +6330,7 @@ def create_app() -> Flask:
         )
 
         ok, info = mailer.send_email(recipient, subject, text_body, html_body=html_body)
-        now_iso = datetime.now().isoformat(timespec="seconds")
+        now_iso = now_ist().isoformat(timespec="seconds")
         with transaction(con):
             if ok:
                 con.execute(
@@ -6335,7 +6407,7 @@ def create_app() -> Flask:
                     with transaction(con):
                         con.execute(
                             "INSERT INTO customers(name, phone, created_at) VALUES(?,?,?)",
-                            (name, phone, datetime.now().isoformat(timespec="seconds")),
+                            (name, phone, now_ist().isoformat(timespec="seconds")),
                         )
                     flash(f"Added customer {name}.", "success")
                 except sqlite3.IntegrityError:
@@ -6494,8 +6566,8 @@ def create_app() -> Flask:
         if customer is None:
             abort(404, description="Customer not found.")
         action = request.form.get("action", "activate").strip().lower()
-        today = date.today()
-        now_iso = datetime.now().isoformat(timespec="seconds")
+        today = today_ist()
+        now_iso = now_ist().isoformat(timespec="seconds")
         if action == "cancel":
             with transaction(con):
                 con.execute(
@@ -6578,7 +6650,7 @@ def create_app() -> Flask:
                 with transaction(con):
                     con.execute(
                         "UPDATE settings SET bakery_lat=?, bakery_lng=?, bakery_address_label=?, updated_at=? WHERE id=1",
-                        (blat, blng, blabel or None, datetime.now().isoformat(timespec="seconds")),
+                        (blat, blng, blabel or None, now_ist().isoformat(timespec="seconds")),
                     )
                 flash(
                     "Bakery location saved for delivery maps." if blat is not None else "Bakery map pin cleared.",
@@ -6598,7 +6670,7 @@ def create_app() -> Flask:
                 with transaction(con):
                     con.execute(
                         "UPDATE settings SET theme_mode=?, animations_enabled=?, updated_at=? WHERE id=1",
-                        (theme_mode, anim_on, datetime.now().isoformat(timespec="seconds")),
+                        (theme_mode, anim_on, now_ist().isoformat(timespec="seconds")),
                     )
                 flash("Festive theme settings updated.", "success")
                 return redirect(url_for("settings_page"))
@@ -6717,7 +6789,7 @@ def create_app() -> Flask:
                             float(to_money(platform_fee_val)),
                             float(to_money(delivery_fee_val)),
                             float(to_money(free_deliv_val)),
-                            datetime.now().isoformat(timespec="seconds"),
+                            now_ist().isoformat(timespec="seconds"),
                         ),
                     )
                 flash(
@@ -6758,7 +6830,7 @@ def create_app() -> Flask:
             elif con.execute("SELECT 1 FROM users WHERE username=?", (username,)).fetchone():
                 flash(f"Username '{username}' is already taken.", "error")
             else:
-                now_iso = datetime.now().isoformat(timespec="seconds")
+                now_iso = now_ist().isoformat(timespec="seconds")
                 with transaction(con):
                     con.execute(
                         """INSERT INTO users(username, password_hash, role, display_name, phone, is_active, created_at)
@@ -6881,7 +6953,7 @@ def create_app() -> Flask:
     def rider_start_delivery(bill_id: int):
         con = get_db()
         rid = g.user["id"]
-        now_iso = datetime.now().isoformat(timespec="seconds")
+        now_iso = now_ist().isoformat(timespec="seconds")
         with transaction(con):
             bill = con.execute(
                 "SELECT id, rider_id, status, order_status, fulfillment_type FROM bills WHERE id=?",
@@ -6913,7 +6985,7 @@ def create_app() -> Flask:
     def rider_mark_delivered(bill_id: int):
         con = get_db()
         rid = g.user["id"]
-        now_iso = datetime.now().isoformat(timespec="seconds")
+        now_iso = now_ist().isoformat(timespec="seconds")
         with transaction(con):
             bill = con.execute(
                 "SELECT id, rider_id, status, order_status FROM bills WHERE id=?",
@@ -6942,7 +7014,7 @@ def create_app() -> Flask:
         lat_val, lng_val, coords_ok = parse_lat_lng(payload.get("lat"), payload.get("lng"))
         if not coords_ok or lat_val is None or lng_val is None:
             return jsonify({"ok": False, "error": "Invalid latitude or longitude."}), 400
-        now_iso = datetime.now().isoformat(timespec="seconds")
+        now_iso = now_ist().isoformat(timespec="seconds")
         with transaction(con):
             bill = con.execute(
                 "SELECT id, rider_id, status, order_status, tracking_active FROM bills WHERE id=?",
@@ -7006,7 +7078,7 @@ def create_app() -> Flask:
         if is_live_active and bill["rider_last_lat"] is not None and bill["rider_last_lng"] is not None and bill["rider_last_updated_at"]:
             try:
                 upd_dt = datetime.fromisoformat(bill["rider_last_updated_at"])
-                stale_seconds = max(0, int((datetime.now() - upd_dt).total_seconds()))
+                stale_seconds = max(0, int((now_ist() - upd_dt).total_seconds()))
                 location_available = stale_seconds <= 45
             except ValueError:
                 location_available = False
@@ -7153,6 +7225,28 @@ def create_app() -> Flask:
                         con.execute("DELETE FROM offers WHERE id=?", (oid,))
                     flash("Offer deleted. Old bills remain unchanged.", "success")
                 return redirect(url_for("offers_page"))
+            if action == "delete_ended":
+                today_iso_del = today_ist().isoformat()
+                all_rows = con.execute(
+                    "SELECT id, festival_key, start_date, end_date FROM offers"
+                ).fetchall()
+                ended_ids = [
+                    r["id"]
+                    for r in all_rows
+                    if r["end_date"] < today_iso_del
+                    or is_offer_festival_ended(con, dict(r), today_iso_del)
+                ]
+                if ended_ids:
+                    ph = ",".join("?" for _ in ended_ids)
+                    with transaction(con):
+                        con.execute(f"DELETE FROM offers WHERE id IN ({ph})", tuple(ended_ids))
+                    flash(
+                        f"Removed {len(ended_ids)} ended offer(s). Old bills remain unchanged.",
+                        "success",
+                    )
+                else:
+                    flash("No ended offers to remove.", "info")
+                return redirect(url_for("offers_page"))
 
             name = request.form.get("name", "").strip()
             otype = request.form.get("offer_type", "percent").strip()
@@ -7215,16 +7309,27 @@ def create_app() -> Flask:
                             star_only,
                             s_iso,
                             e_iso,
-                            datetime.now().isoformat(timespec="seconds"),
+                            now_ist().isoformat(timespec="seconds"),
                         ),
                     )
                 flash(f"Created offer '{name}'.", "success")
+                fest_ended_new, fest_end_dt = festival_status_for_offer(
+                    con,
+                    {"festival_key": fkey, "start_date": s_iso, "end_date": e_iso},
+                    today_ist().isoformat(),
+                )
+                if fest_ended_new and fest_end_dt:
+                    flash(
+                        f"Note: That festival already ended on {fest_end_dt}, "
+                        "so this offer is hidden and will not apply to orders.",
+                        "info",
+                    )
                 warn = check_offer_below_cost(con, new_offer)
                 if warn:
                     flash(f"Below-cost warning: {warn}", "error")
             return redirect(url_for("offers_page"))
 
-        today_iso = date.today().isoformat()
+        today_iso = today_ist().isoformat()
         offer_rows = con.execute(
             """SELECT o.*, p.name AS product_name, pb.name AS combo_product_name
                FROM offers o
@@ -7233,9 +7338,16 @@ def create_app() -> Flask:
                ORDER BY o.start_date DESC, o.id DESC"""
         ).fetchall()
         enriched = []
+        ended_count = 0
         for r in offer_rows:
             d = dict(r)
             d["below_cost_warning"] = check_offer_below_cost(con, d)
+            fest_ended, fest_end_dt = festival_status_for_offer(con, d, today_iso)
+            d["festival_ended"] = fest_ended
+            d["festival_end_date"] = fest_end_dt
+            d["is_ended"] = (d["end_date"] < today_iso) or fest_ended
+            if d["is_ended"]:
+                ended_count += 1
             enriched.append(d)
         prods = con.execute("SELECT id, name, cost, price FROM products ORDER BY name COLLATE NOCASE").fetchall()
         fest_keys = con.execute(
@@ -7244,6 +7356,7 @@ def create_app() -> Flask:
         return render_template(
             "offers.html",
             offers=enriched,
+            ended_count=ended_count,
             products=prods,
             fest_keys=fest_keys,
             today_iso=today_iso,
@@ -7326,6 +7439,17 @@ def create_app() -> Flask:
                         ),
                     )
                 flash(f"Updated offer '{name}'. Past bills remain unchanged.", "success")
+                fest_ended_upd, fest_end_dt = festival_status_for_offer(
+                    con,
+                    {"festival_key": fkey, "start_date": s_iso, "end_date": e_iso},
+                    today_ist().isoformat(),
+                )
+                if fest_ended_upd and fest_end_dt:
+                    flash(
+                        f"Note: That festival already ended on {fest_end_dt}, "
+                        "so this offer is hidden and will not apply to orders.",
+                        "info",
+                    )
                 warn = check_offer_below_cost(con, updated)
                 if warn:
                     flash(f"Below-cost warning: {warn}", "error")
@@ -7337,6 +7461,9 @@ def create_app() -> Flask:
         ).fetchall()
         offer_dict = dict(offer)
         offer_dict["below_cost_warning"] = check_offer_below_cost(con, offer_dict)
+        offer_dict["festival_ended"], offer_dict["festival_end_date"] = festival_status_for_offer(
+            con, offer_dict, today_ist().isoformat()
+        )
         return render_template(
             "offer_edit.html",
             offer=offer_dict,
@@ -7349,19 +7476,25 @@ def create_app() -> Flask:
     def star_events():
         con = get_db()
         settings = get_settings(con)
-        today_iso = date.today().isoformat()
+        today_iso = today_ist().isoformat()
         solemn = is_solemn_day(con, today_iso)
         star_offers = (
             []
             if solemn
-            else con.execute(
-                """SELECT o.*, p.name AS product_name, pb.name AS combo_product_name
-                   FROM offers o
-                   LEFT JOIN products p ON p.id = o.product_id
-                   LEFT JOIN products pb ON pb.id = o.combo_product_id
-                   WHERE o.star_only = 1 AND o.is_active = 1
-                   ORDER BY o.start_date ASC, o.id DESC"""
-            ).fetchall()
+            else [
+                o
+                for o in con.execute(
+                    """SELECT o.*, p.name AS product_name, pb.name AS combo_product_name
+                       FROM offers o
+                       LEFT JOIN products p ON p.id = o.product_id
+                       LEFT JOIN products pb ON pb.id = o.combo_product_id
+                       WHERE o.star_only = 1 AND o.is_active = 1 AND o.end_date >= ?
+                       ORDER BY o.start_date ASC, o.id DESC""",
+                    (today_iso,),
+                ).fetchall()
+                if not is_offer_festival_ended(con, dict(o), today_iso)
+                and is_offer_product_available(con, dict(o), today_iso)
+            ]
         )
         raw_customers = con.execute("SELECT id FROM customers ORDER BY name COLLATE NOCASE").fetchall()
         star_members = []
@@ -7396,7 +7529,7 @@ def create_app() -> Flask:
             flash(f"Bill #{bill_id} is already voided.", "info")
             return redirect(url_for("view_bill", bill_id=bill_id))
 
-        now_iso = datetime.now().isoformat(timespec="seconds")
+        now_iso = now_ist().isoformat(timespec="seconds")
         restored_items = 0
         with transaction(con):
             cur = con.execute(
@@ -7713,7 +7846,7 @@ def create_app() -> Flask:
             elif item_err:
                 flash(item_err, "error")
             else:
-                now_iso = datetime.now().isoformat(timespec="seconds")
+                now_iso = now_ist().isoformat(timespec="seconds")
                 with transaction(con):
                     cur = con.execute(
                         """INSERT INTO combos(
@@ -7863,7 +7996,7 @@ def create_app() -> Flask:
 
         unit_cost = to_money(product["cost"])
         waste_cost = to_money(unit_cost * qty)
-        now = datetime.now()
+        now = now_ist()
 
         try:
             with transaction(con):
@@ -7922,7 +8055,7 @@ def create_app() -> Flask:
     @owner_required
     def reports():
         con = get_db()
-        today = date.today()
+        today = today_ist()
         preset = request.args.get("preset", "").strip().lower()
         legacy_day = request.args.get("day", "").strip()
         from_param = request.args.get("from", "").strip()
@@ -8136,7 +8269,7 @@ def create_app() -> Flask:
             bulk_category=active_cat if active_cat != "all" else None,
             include_cost=False,
         )
-        today = date.today()
+        today = today_ist()
         for it in items:
             notice_days = max(0, (int(it["notice_hours"]) + 23) // 24)
             it["notice_days"] = notice_days
@@ -8203,7 +8336,7 @@ def create_app() -> Flask:
             flash("Please choose a valid preferred date.", "error")
             return redirect(url_for("bulk_orders"))
         notice_days = max(0, (int(item["notice_hours"]) + 23) // 24)
-        earliest = date.today() + timedelta(days=notice_days)
+        earliest = today_ist() + timedelta(days=notice_days)
         if date.fromisoformat(pref_iso) < earliest:
             flash(
                 f"'{item['name']}' requires at least {item['notice_hours']} hours notice. "
@@ -8245,7 +8378,7 @@ def create_app() -> Flask:
         ]
         combo_lines = expand_combo_for_bill(item, comp_rows, qty)
         calc = calculate_bill([], "percent", ZERO, online_tax, combo_lines=combo_lines)
-        now_iso = datetime.now().isoformat(timespec="seconds")
+        now_iso = now_ist().isoformat(timespec="seconds")
 
         with transaction(con):
             cur = con.execute(
@@ -8261,7 +8394,7 @@ def create_app() -> Flask:
                        preferred_date, stock_deducted, created_at
                    ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,'pending',?,0,?)""",
                 (
-                    date.today().isoformat(),
+                    today_ist().isoformat(),
                     cid,
                     cust["name"],
                     float(calc["subtotal"]),
@@ -8386,7 +8519,7 @@ def create_app() -> Flask:
         elif item_err:
             flash(item_err, "error")
         else:
-            now_iso = datetime.now().isoformat(timespec="seconds")
+            now_iso = now_ist().isoformat(timespec="seconds")
             with transaction(con):
                 cur = con.execute(
                     """INSERT INTO combos(
@@ -8501,7 +8634,7 @@ def create_app() -> Flask:
     @owner_required
     def accept_bulk_order(bill_id: int):
         con = get_db()
-        now_iso = datetime.now().isoformat(timespec="seconds")
+        now_iso = now_ist().isoformat(timespec="seconds")
         try:
             with transaction(con):
                 bill = con.execute(
@@ -8564,7 +8697,7 @@ def create_app() -> Flask:
     def reject_bulk_order(bill_id: int):
         con = get_db()
         reason = request.form.get("reason", "").strip()[:200] or "Declined by owner"
-        now_iso = datetime.now().isoformat(timespec="seconds")
+        now_iso = now_ist().isoformat(timespec="seconds")
         with transaction(con):
             cur = con.execute(
                 """UPDATE bills

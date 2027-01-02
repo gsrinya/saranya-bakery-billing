@@ -111,12 +111,26 @@
   {% endif %}
 </form>
 
-<div class="preset-pills" role="navigation" aria-label="Filter menu by occasion">
+<div class="preset-pills" id="menu-results" style="scroll-margin-top: 12px;" role="navigation" aria-label="Filter menu by occasion">
   <a href="{{ url_for('shop') }}" class="preset-pill {{ 'active' if active_group == 'all' }}">All</a>
   {% for gkey, glabel in menu_groups %}
     <a href="{{ url_for('shop', group=gkey) }}" class="preset-pill {{ 'active' if active_group == gkey }}">{{ glabel }}</a>
   {% endfor %}
 </div>
+
+{% if search_q %}
+<div class="flash info" role="status" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:12px;">
+  <span>
+    {% set total_matches = (products|length) + (combos|length) %}
+    {% if total_matches > 0 %}
+      Showing <strong>{{ total_matches }}</strong> result{{ '' if total_matches == 1 else 's' }} for &ldquo;<strong>{{ search_q }}</strong>&rdquo;.
+    {% else %}
+      No items found for &ldquo;<strong>{{ search_q }}</strong>&rdquo;.
+    {% endif %}
+  </span>
+  <a href="{{ url_for('shop', group=active_group if active_group != 'all' else None) }}" class="btn btn-secondary btn-sm">Clear search</a>
+</div>
+{% endif %}
 
 {% if active_group != 'other_events' %}
 <div style="display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin:-6px 0 14px;" aria-label="Event gathering quick links">
@@ -368,7 +382,16 @@
       {% endfor %}
     </div>
   {% elif not combos %}
-    <div class="empty">No bakery items or combos match this occasion group right now.</div>
+    {% if search_q %}
+      <div class="empty">
+        No results found for &ldquo;<strong>{{ search_q }}</strong>&rdquo;. Try a different word like puff, cake, cookie, or coffee.
+        <div style="margin-top:10px;">
+          <a href="{{ url_for('shop', group=active_group if active_group != 'all' else None) }}" class="btn btn-secondary btn-sm">Show all menu items</a>
+        </div>
+      </div>
+    {% else %}
+      <div class="empty">No bakery items or combos match this occasion group right now.</div>
+    {% endif %}
   {% else %}
     <div class="empty" style="padding:10px;">No single items in this group — check the Value Combos above!</div>
   {% endif %}
@@ -531,6 +554,19 @@
       }
     }
   });
+  // Scroll smoothly to the filtered menu results on mobile/desktop when category or search is active.
+  try {
+    const params = new URLSearchParams(window.location.search);
+    if (!window.location.hash && (params.has("group") || params.has("q") || params.has("event"))) {
+      const target = document.getElementById("menu-results");
+      if (target) {
+        const reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        requestAnimationFrame(() => {
+          target.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "start" });
+        });
+      }
+    }
+  } catch {}
 })();
 </script>
 {% endif %}
