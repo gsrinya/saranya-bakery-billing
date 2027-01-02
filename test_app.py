@@ -5427,8 +5427,49 @@ def test_kalyani_qa_sheet_all_7_bugs_fixed(auth_client):
         ).data.decode("utf-8")
         assert "Please enter a valid quantity." in resp_bad
 
-    # BUG_05 + BUG_06 + BUG_07: Long notes wrap, IST shown, "Cash on pickup" NOT duplicated
-    long_note = "A" * 280
+    # BUG_05 + BUG_06 + BUG_07: 200-char limit + counter + old >200 note wraps + explicit +05:30 IST + no double-shift + single payment label
+    from app import format_ist_datetime, format_ist_time, now_ist_iso
+    assert now_ist_iso().endswith("+05:30")
+    # Zero double-shift checks
+    assert format_ist_time("2027-01-02T09:21:00Z") == "14:51"
+    assert format_ist_time("2027-01-02T09:21:00+00:00") == "14:51"
+    assert format_ist_time("2027-01-02T14:51:00+05:30") == "14:51"
+    assert format_ist_time("2027-01-02T14:51:00") == "14:51"
+    assert format_ist_datetime("2027-01-02T14:51:00+05:30") == "2027-01-02 14:51"
+
+    # Bug 03: 'All' pill includes ?group=all so JS keeps user at #menu-results
+    assert 'href="/shop?group=all"' in anon.get("/shop").data.decode("utf-8")
+
+    # Bug 05: Checkout & Bulk Orders show 0 / 200 counter and reject > 200 chars server-side
+    con.execute(
+        "INSERT INTO combos(name, description, menu_scope, menu_group, bulk_category, combo_price, min_qty, notice_hours, is_active, created_at) "
+        "VALUES('Test Bulk Note Box', 'Bulk desc', 'bulk', 'parties', 'college_school', 70, 5, 24, 1, ?)",
+        (f"{today_str}T10:00:00",),
+    )
+    tb_cid = con.execute("SELECT last_insert_rowid()").fetchone()[0]
+    con.execute("INSERT INTO combo_items(combo_id, product_id, qty) VALUES(?,?,1)", (tb_cid, puff_id))
+    con.commit()
+
+    co_html = cust_c.get("/checkout").data.decode("utf-8")
+    assert 'maxlength="200"' in co_html and "0 / 200" in co_html
+    bulk_html_c = cust_c.get("/bulk-orders").data.decode("utf-8")
+    assert 'data-note-counter=' in bulk_html_c
+
+    over_resp = post_with_csrf(
+        cust_c,
+        "/checkout",
+        {
+            "fulfillment_type": "pickup",
+            "payment_method": "cash_on_pickup",
+            "delivery_phone": "9000000099",
+            "order_notes": "X" * 201,
+        },
+        page="/checkout",
+        follow_redirects=True,
+    ).data.decode("utf-8")
+    assert "200 characters or fewer" in over_resp
+
+    # Valid <= 200-char order stores explicit +05:30 timestamp
     r_co = post_with_csrf(
         cust_c,
         "/checkout",
@@ -5436,21 +5477,27 @@ def test_kalyani_qa_sheet_all_7_bugs_fixed(auth_client):
             "fulfillment_type": "pickup",
             "payment_method": "cash_on_pickup",
             "delivery_phone": "9000000099",
-            "order_notes": long_note,
+            "order_notes": "A" * 195,
         },
         page="/checkout",
         follow_redirects=True,
     )
     cust_detail = r_co.data.decode("utf-8")
-    bill_id = con.execute("SELECT id FROM bills ORDER BY id DESC LIMIT 1").fetchone()[0]
+    bill_row = con.execute("SELECT id, created_at FROM bills ORDER BY id DESC LIMIT 1").fetchone()
+    bill_id = bill_row[0]
+    assert bill_row[1].endswith("+05:30")
     assert "Cash on pickup (Cash on pickup)" not in cust_detail
     assert "Cash on pickup" in cust_detail
     assert " IST" in cust_detail
     assert "wrap-text" in cust_detail
-    assert long_note in cust_detail
 
+    # Old >200-char single-word note wraps cleanly in screen & print/download views
+    old_long_note = "W" * 260
+    con.execute("UPDATE bills SET order_notes=? WHERE id=?", (old_long_note, bill_id))
+    con.commit()
     dl_html = cust_c.get(f"/my-orders/{bill_id}/download").data.decode("utf-8")
     assert "overflow-wrap: anywhere" in dl_html
+    assert old_long_note in dl_html
     assert " IST" in dl_html
     assert "Cash on pickup (Cash on pickup)" not in dl_html
 
@@ -5458,6 +5505,248 @@ def test_kalyani_qa_sheet_all_7_bugs_fixed(auth_client):
     assert "Cash on pickup (Cash on pickup)" not in owner_bill
     assert " IST" in owner_bill
     assert "wrap-text" in owner_bill
+    assert old_long_note in owner_bill
+
+    # Bug 07: Verify single payment label on in-store cash, online paid, and online unpaid bills
+    con.execute(
+        """INSERT INTO bills(day, subtotal, discount_type, discount_value, discount_amount,
+           taxable_amount, tax_percent, tax_amount, total, status, order_source,
+           fulfillment_type, order_status, payment_method, payment_status, created_at)
+           VALUES(?, 100, 'percent', 0, 0, 100, 5, 5, 105, 'active', 'in_store',
+                  'in_store', 'delivered', 'cash', 'paid', ?)""",
+        (today_str, now_ist_iso()),
+    )
+    instore_id = con.execute("SELECT last_insert_rowid()").fetchone()[0]
+    con.execute(
+        """INSERT INTO bills(day, subtotal, discount_type, discount_value, discount_amount,
+           taxable_amount, tax_percent, tax_amount, total, status, order_source,
+           fulfillment_type, order_status, payment_method, payment_status, created_at)
+           VALUES(?, 100, 'percent', 0, 0, 100, 5, 5, 105, 'active', 'online',
+                  'delivery', 'new', 'razorpay', 'unpaid', ?)""",
+        (today_str, now_ist_iso()),
+    )
+    rzp_unpaid_id = con.execute("SELECT last_insert_rowid()").fetchone()[0]
+    con.commit()
+    instore_html = c.get(f"/bills/{instore_id}").data.decode("utf-8")
+    assert "Paid (Cash)" in instore_html
+    rzp_html = c.get(f"/bills/{rzp_unpaid_id}").data.decode("utf-8")
+    assert "Unpaid (Razorpay)" in rzp_html
+    assert "Unpaid (Unpaid)" not in rzp_html
     con.close()
+
+
+def test_combo_images_and_5_demo_riders(auth_client):
+    """Covers all 26 combo images, placeholder fallback, upload/remove, 5 demo riders, Picked Up->Out->Delivered, and strict isolation."""
+    import io
+    import os
+    from app import DEFAULT_COMBO_IMAGES, create_app
+    from seed import seed_demo_riders
+
+    c, app = auth_client
+    db_path = app.config["DB"]
+    con = sqlite3.connect(db_path)
+    con.row_factory = sqlite3.Row
+
+    # 1. Verify all 26 combo image files exist, are small (<= 75 KB), and CREDITS.md exists
+    img_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "combo_images")
+    assert len(DEFAULT_COMBO_IMAGES) == 26
+    for cname, fname in DEFAULT_COMBO_IMAGES.items():
+        fpath = os.path.join(img_dir, fname)
+        assert os.path.isfile(fpath), f"Missing combo image for '{cname}': {fname}"
+        assert os.path.getsize(fpath) <= 75 * 1024, f"Combo image too large: {fname}"
+    assert os.path.isfile(os.path.join(img_dir, "CREDITS.md"))
+
+    # 2. Seed products + combos (incl. one combo with NO built-in image to verify placeholder fallback)
+    con.execute("INSERT INTO products(name, cost, price, stock, menu_group) VALUES('Veg Puff', 10, 20, 50, 'for_1')")
+    con.execute("INSERT INTO products(name, cost, price, stock, menu_group) VALUES('Cold Coffee', 25, 60, 50, 'for_1')")
+    puff_id = con.execute("SELECT id FROM products WHERE name='Veg Puff'").fetchone()[0]
+    coffee_id = con.execute("SELECT id FROM products WHERE name='Cold Coffee'").fetchone()[0]
+
+    now_str = "2027-01-02T10:00:00"
+    con.execute(
+        "INSERT INTO combos(name, description, menu_scope, menu_group, combo_price, min_qty, notice_hours, is_active, created_at) "
+        "VALUES('Quick Puff & Coffee', 'Puff + coffee', 'regular', 'for_1', 70, 1, 0, 1, ?)",
+        (now_str,),
+    )
+    reg_cid = con.execute("SELECT last_insert_rowid()").fetchone()[0]
+    con.execute("INSERT INTO combo_items(combo_id, product_id, qty) VALUES(?,?,1)", (reg_cid, puff_id))
+    con.execute("INSERT INTO combo_items(combo_id, product_id, qty) VALUES(?,?,1)", (reg_cid, coffee_id))
+
+    con.execute(
+        "INSERT INTO combos(name, description, menu_scope, menu_group, combo_price, min_qty, notice_hours, is_active, created_at) "
+        "VALUES('Custom Mystery Combo', 'No built-in image', 'regular', 'for_2', 99, 1, 0, 1, ?)",
+        (now_str,),
+    )
+    miss_cid = con.execute("SELECT last_insert_rowid()").fetchone()[0]
+    con.execute("INSERT INTO combo_items(combo_id, product_id, qty) VALUES(?,?,1)", (miss_cid, puff_id))
+    con.execute("INSERT INTO combo_items(combo_id, product_id, qty) VALUES(?,?,1)", (miss_cid, coffee_id))
+
+    con.execute(
+        "INSERT INTO combos(name, description, menu_scope, menu_group, bulk_category, combo_price, min_qty, notice_hours, is_active, created_at) "
+        "VALUES('Student Snack Box', 'Snack box', 'bulk', 'parties', 'college_school', 70, 10, 24, 1, ?)",
+        (now_str,),
+    )
+    bulk_cid = con.execute("SELECT last_insert_rowid()").fetchone()[0]
+    con.execute("INSERT INTO combo_items(combo_id, product_id, qty) VALUES(?,?,1)", (bulk_cid, puff_id))
+    con.commit()
+
+    anon = app.test_client()
+    shop_html = anon.get("/shop").data.decode("utf-8")
+    assert "/static/combo_images/quick-puff-coffee.jpg" in shop_html
+    assert 'alt="Quick Puff &amp; Coffee' in shop_html
+    assert 'loading="lazy"' in shop_html
+    assert "Photo placeholder" in shop_html  # Custom Mystery Combo fallback
+
+    bulk_html = anon.get("/bulk-orders").data.decode("utf-8")
+    assert "/static/combo_images/student-snack-box.svg" in bulk_html
+    assert 'alt="Student Snack Box' in bulk_html
+
+    # 3. Owner uploads and then removes a custom combo photo (valid 1x1 PNG magic bytes)
+    tiny_png = (
+        b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
+        b"\x08\x02\x00\x00\x00\x90wS\xde\x00\x00\x00\x0cIDATx\x9cc\xf8\xcf\xc0"
+        b"\x00\x00\x03\x01\x01\x00\x18\xdd\x8d\xb0\x00\x00\x00\x00IEND\xaeB`\x82"
+    )
+    csrf_edit = get_csrf(c, f"/admin/combos/{reg_cid}/edit")
+    r_up = c.post(
+        f"/admin/combos/{reg_cid}/edit",
+        data={
+            "csrf_token": csrf_edit,
+            "name": "Quick Puff & Coffee",
+            "menu_group": "for_1",
+            "combo_price": "70",
+            "notice_hours": "0",
+            "allow_preorder": "1",
+            "is_active": "1",
+            "description": "Updated photo combo",
+            "item_pid": [str(puff_id), str(coffee_id)],
+            "item_qty": ["1", "1"],
+            "image": (io.BytesIO(tiny_png), "combo.png"),
+        },
+        content_type="multipart/form-data",
+        follow_redirects=True,
+    )
+    assert r_up.status_code == 200
+    uploaded_name = con.execute("SELECT image_path FROM combos WHERE id=?", (reg_cid,)).fetchone()[0]
+    assert uploaded_name and uploaded_name.endswith(".png")
+    assert f"/uploads/products/{uploaded_name}" in anon.get("/shop").data.decode("utf-8")
+
+    # Remove uploaded photo -> falls back cleanly to built-in combo image
+    post_with_csrf(
+        c,
+        f"/admin/combos/{reg_cid}/edit",
+        {
+            "name": "Quick Puff & Coffee",
+            "menu_group": "for_1",
+            "combo_price": "70",
+            "notice_hours": "0",
+            "allow_preorder": "1",
+            "is_active": "1",
+            "description": "Updated photo combo",
+            "item_pid": [str(puff_id), str(coffee_id)],
+            "item_qty": ["1", "1"],
+            "remove_image": "1",
+        },
+        page=f"/admin/combos/{reg_cid}/edit",
+        follow_redirects=True,
+    )
+    assert con.execute("SELECT image_path FROM combos WHERE id=?", (reg_cid,)).fetchone()[0] is None
+    assert "/static/combo_images/quick-puff-coffee.jpg" in anon.get("/shop").data.decode("utf-8")
+
+    # 4. Seed 5 demo riders with runtime-generated temp passwords
+    rres = seed_demo_riders(db_path)
+    assert len(rres["created"]) == 5
+    riders = rres["created"]
+    pw_map = {r["username"]: r["temp_password"] for r in riders}
+    assert len(set(pw_map.values())) == 5  # all distinct random passwords
+
+    # Assign 5 distinct delivery orders (one per rider)
+    order_ids = {}
+    for idx, r in enumerate(riders, start=1):
+        rid = con.execute("SELECT id FROM users WHERE username=?", (r["username"],)).fetchone()[0]
+        con.execute(
+            """INSERT INTO bills(
+                   day, customer_name, subtotal, discount_type, discount_value, discount_amount,
+                   taxable_amount, tax_percent, tax_amount, total, status,
+                   order_source, fulfillment_type, order_status, payment_method, payment_status,
+                   delivery_address, delivery_phone, rider_id, tracking_active, created_at
+               ) VALUES('2027-01-02', ?, 100, 'percent', 0, 0, 100, 5, 5, 105, 'active',
+                        'online', 'delivery', 'ready', 'razorpay', 'paid', ?, '9000099999', ?, 0, '2027-01-02T12:00:00')""",
+            (f"Customer {idx}", f"{idx} Bakery Street, Kakinada", rid),
+        )
+        order_ids[r["username"]] = con.execute("SELECT last_insert_rowid()").fetchone()[0]
+    con.commit()
+
+    # 5. Each of the 5 riders logs in, sees ONLY their own order, cannot access owner/report pages,
+    #    walks Picked Up -> Out for Delivery -> GPS update -> Delivered -> Logout
+    for i, r in enumerate(riders):
+        rc = app.test_client()
+        uname = r["username"]
+        my_oid = order_ids[uname]
+        other_uname = riders[(i + 1) % 5]["username"]
+        other_oid = order_ids[other_uname]
+
+        r_login = post_with_csrf(
+            rc,
+            "/login",
+            {"card": "rider", "identifier": uname, "password": pw_map[uname]},
+            page="/login",
+            follow_redirects=True,
+        )
+        dash = r_login.data.decode("utf-8")
+        assert f"Order #{my_oid}" in dash
+        assert f"Order #{other_oid}" not in dash
+        assert "Mark Picked Up" in dash
+        assert "Out for Delivery" in dash
+
+        # Rider blocked from owner pages and profit reports
+        for owner_url in ("/billing", "/reports", "/products", "/customers", "/admin/orders", "/admin/riders", "/settings"):
+            blocked_html = rc.get(owner_url, follow_redirects=True).data.decode("utf-8")
+            assert "Delivery Dashboard" in blocked_html
+            assert "Profit" not in blocked_html
+
+        # Rider CANNOT touch another rider's order
+        csrf_r = get_csrf(rc, "/rider")
+        assert rc.post(f"/rider/orders/{other_oid}/pickup", data={"csrf_token": csrf_r}).status_code == 403
+        assert rc.post(f"/rider/orders/{other_oid}/start", data={"csrf_token": csrf_r}).status_code == 403
+        assert rc.post(f"/rider/orders/{other_oid}/deliver", data={"csrf_token": csrf_r}).status_code == 403
+        assert rc.post(f"/api/rider/orders/{other_oid}/location", json={"lat": 16.99, "lng": 82.25}, headers={"X-CSRF-Token": csrf_r}).status_code == 403
+
+        # Mark Picked Up -> GPS sharing still REJECTED (409) before Out for Delivery!
+        post_with_csrf(rc, f"/rider/orders/{my_oid}/pickup", {}, page="/rider", follow_redirects=True)
+        assert con.execute("SELECT picked_up_at, tracking_active FROM bills WHERE id=?", (my_oid,)).fetchone()[0] is not None
+        assert con.execute("SELECT tracking_active FROM bills WHERE id=?", (my_oid,)).fetchone()[0] == 0
+        assert rc.post(f"/api/rider/orders/{my_oid}/location", json={"lat": 16.99, "lng": 82.25}, headers={"X-CSRF-Token": csrf_r}).status_code == 409
+
+        # Out for Delivery -> GPS update SUCCEEDS (200)!
+        post_with_csrf(rc, f"/rider/orders/{my_oid}/start", {}, page="/rider", follow_redirects=True)
+        gps_ok = rc.post(f"/api/rider/orders/{my_oid}/location", json={"lat": 16.9912, "lng": 82.2485}, headers={"X-CSRF-Token": csrf_r})
+        assert gps_ok.status_code == 200 and gps_ok.get_json()["ok"] is True
+
+        # Delivered -> tracking_active=0 and further GPS updates REJECTED (409)!
+        post_with_csrf(rc, f"/rider/orders/{my_oid}/deliver", {}, page="/rider", follow_redirects=True)
+        row_done = con.execute("SELECT order_status, tracking_active, delivered_at FROM bills WHERE id=?", (my_oid,)).fetchone()
+        assert row_done[0] == "delivered" and row_done[1] == 0 and row_done[2] is not None
+        assert rc.post(f"/api/rider/orders/{my_oid}/location", json={"lat": 16.992, "lng": 82.249}, headers={"X-CSRF-Token": csrf_r}).status_code == 409
+
+        # Logout
+        post_with_csrf(rc, "/logout", {}, page="/rider")
+        assert rc.get("/rider").status_code == 302
+
+    # 6. Disabled rider cannot log in (and active session invalidated immediately)
+    last_rider = riders[-1]
+    last_rid = con.execute("SELECT id FROM users WHERE username=?", (last_rider["username"],)).fetchone()[0]
+    rc_dis = app.test_client()
+    post_with_csrf(rc_dis, "/login", {"card": "rider", "identifier": last_rider["username"], "password": pw_map[last_rider["username"]]}, page="/login", follow_redirects=True)
+    assert rc_dis.get("/rider").status_code == 200
+    post_with_csrf(c, f"/admin/riders/{last_rid}/toggle", {}, page="/admin/riders", follow_redirects=True)
+    # Active session immediately invalidated
+    assert rc_dis.get("/rider").status_code == 302
+    # New login blocked with 403
+    r_blocked = post_with_csrf(rc_dis, "/login", {"card": "rider", "identifier": last_rider["username"], "password": pw_map[last_rider["username"]]}, page="/login")
+    assert r_blocked.status_code == 403
+    assert "deactivated" in r_blocked.data.decode("utf-8").lower()
+    con.close()
+
 
 

@@ -111,8 +111,11 @@
       </div>
 
       <label class="field">
-        Order Notes (optional)
-        <input type="text" name="order_notes" value="{{ form.order_notes }}" maxlength="300" placeholder="e.g. Pack separately, birthday message">
+        <span style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+          <span>Order Notes (optional)</span>
+          <span class="muted" id="co-notes-count" style="font-size:0.78rem; font-weight:400;">{{ (form.order_notes or '')|length }} / 200</span>
+        </span>
+        <input type="text" name="order_notes" id="order_notes" value="{{ form.order_notes }}" maxlength="200" data-note-counter="co-notes-count" placeholder="e.g. Pack separately, birthday message">
       </label>
 
       <div style="border:1px solid var(--border); border-radius:10px; padding:12px; background:#faf9ff;">

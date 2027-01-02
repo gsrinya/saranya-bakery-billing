@@ -112,7 +112,7 @@
 </form>
 
 <div class="preset-pills" id="menu-results" style="scroll-margin-top: 12px;" role="navigation" aria-label="Filter menu by occasion">
-  <a href="{{ url_for('shop') }}" class="preset-pill {{ 'active' if active_group == 'all' }}">All</a>
+  <a href="{{ url_for('shop', group='all') }}" class="preset-pill {{ 'active' if active_group == 'all' }}">All</a>
   {% for gkey, glabel in menu_groups %}
     <a href="{{ url_for('shop', group=gkey) }}" class="preset-pill {{ 'active' if active_group == gkey }}">{{ glabel }}</a>
   {% endfor %}
@@ -172,6 +172,16 @@
   <div style="display:grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); gap:14px;">
     {% for c in sec.combos %}
     <div style="background:#fff; border:1px solid #e5cda8; border-radius:10px; padding:14px; display:flex; flex-direction:column; gap:8px;">
+      {% set ec_img = combo_image_url(c.name, c.image_path) %}
+      <div class="combo-media">
+        {% if ec_img %}
+          <img src="{{ ec_img }}" alt="{{ c.name }}{% if c.items_summary %} — {{ c.items_summary }}{% endif %}" loading="lazy">
+        {% else %}
+          <div class="prod-placeholder" role="img" aria-label="Placeholder image for {{ c.name }}">
+            <span>Photo placeholder</span>
+          </div>
+        {% endif %}
+      </div>
       <div style="font-weight:700; font-size:1.02rem;">{{ c.name }}</div>
       <div class="muted" style="font-size:0.84rem;">{{ c.items_summary }}</div>
       {% if c.description %}<div class="muted" style="font-size:0.8rem;">{{ c.description }}</div>{% endif %}
@@ -208,6 +218,16 @@
     {% for c in combos %}
       {% set cin_cart = combo_cart.get(c.id|string, 0) %}
       <div style="background:#fff; border:1px solid #e5cda8; border-radius:10px; padding:14px; display:flex; flex-direction:column; gap:8px;">
+        {% set c_img = combo_image_url(c.name, c.image_path) %}
+        <div class="combo-media">
+          {% if c_img %}
+            <img src="{{ c_img }}" alt="{{ c.name }}{% if c.items_summary %} — {{ c.items_summary }}{% endif %}" loading="lazy">
+          {% else %}
+            <div class="prod-placeholder" role="img" aria-label="Placeholder image for {{ c.name }}">
+              <span>Photo placeholder</span>
+            </div>
+          {% endif %}
+        </div>
         <div style="font-weight:700; font-size:1.05rem;">{{ c.name }}</div>
         <div class="muted" style="font-size:0.86rem;">{{ c.items_summary }}</div>
         {% if c.description %}<div class="muted" style="font-size:0.82rem;">{{ c.description }}</div>{% endif %}

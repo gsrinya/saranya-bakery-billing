@@ -40,6 +40,16 @@
 <div class="bulk-grid" style="display:grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 310px), 1fr)); gap: 16px;">
   {% for item in bulk_items %}
   <div class="card" style="margin-bottom:0; min-width:0; display:flex; flex-direction:column; gap:10px;">
+    {% set b_img = combo_image_url(item.name, item.image_path) %}
+    <div class="combo-media">
+      {% if b_img %}
+        <img src="{{ b_img }}" alt="{{ item.name }}{% if item.items_summary %} — {{ item.items_summary }}{% endif %}" loading="lazy">
+      {% else %}
+        <div class="prod-placeholder" role="img" aria-label="Placeholder image for {{ item.name }}">
+          <span>Photo placeholder</span>
+        </div>
+      {% endif %}
+    </div>
     <div>
       <div style="display:flex; justify-content:space-between; align-items:start; gap:8px;">
         <h2 style="margin:0; font-size:1.12rem;">{{ item.name }}</h2>
@@ -113,8 +123,11 @@
         <input type="text" name="delivery_address" maxlength="400" placeholder="House/flat, street, landmark, city">
       </label>
       <label class="field">
-        Special instructions (optional)
-        <input type="text" name="order_notes" maxlength="400" placeholder="e.g. Less sweet, pack in 2 boxes, name on cake">
+        <span style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+          <span>Special instructions (optional)</span>
+          <span class="muted" id="bulk-note-count-{{ item.id }}" style="font-size:0.78rem; font-weight:400;">0 / 200</span>
+        </span>
+        <input type="text" name="order_notes" maxlength="200" data-note-counter="bulk-note-count-{{ item.id }}" placeholder="e.g. Less sweet, pack in 2 boxes, name on cake">
       </label>
       <button type="submit" class="mobile-full">Request Bulk Order</button>
     </form>

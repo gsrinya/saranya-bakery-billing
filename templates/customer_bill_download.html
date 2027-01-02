@@ -35,7 +35,7 @@
     <div class="meta">
       <span><strong>Bill #:</strong> {{ bill.id }}</span>
       <span><strong>Date:</strong> {{ bill.day }}</span>
-      <span><strong>Time:</strong> {{ bill.created_at[11:16] }} IST</span>
+      <span><strong>Time:</strong> {{ bill.created_at|ist_time }} IST</span>
     </div>
     <div class="meta">
       <span><strong>Customer:</strong> {{ bill.customer_name or 'Customer' }}</span>

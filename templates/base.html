@@ -923,6 +923,21 @@
       overflow-wrap: anywhere;
       word-break: break-word;
     }
+    .combo-media {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 4 / 3;
+      border-radius: 9px;
+      overflow: hidden;
+      background: #f8f2e8;
+      border: 1px solid #eadcc7;
+    }
+    .combo-media img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
     .receipt td, .receipt th, .receipt-meta span, .wrap-text {
       overflow-wrap: anywhere;
       word-break: break-word;
@@ -1296,6 +1311,15 @@
       const printBtn = e.target.closest("[data-print]");
       if (printBtn) {
         window.print();
+      }
+    });
+    document.addEventListener("input", (e) => {
+      const fld = e.target.closest("[data-note-counter]");
+      if (!fld) return;
+      const counter = document.getElementById(fld.dataset.noteCounter);
+      if (counter) {
+        const maxLen = fld.getAttribute("maxlength") || "200";
+        counter.textContent = `${fld.value.length} / ${maxLen}`;
       }
     });
     {% if active_theme and active_theme.animations_enabled and not active_theme.is_solemn %}

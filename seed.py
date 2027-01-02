@@ -411,7 +411,7 @@ def seed_sample_festival_specials(db_path: str) -> dict:
     specials = [
         ("Sweet Pongal Cup", 18.0, 40.0, 20, "eggless", "sankranti", sankranti_win[0], sankranti_win[1]),
         ("Date & Walnut Cake (250g)", 75.0, 160.0, 10, "eggless", "eid_fitr", eid_win[0], eid_win[1]),
-        ("Rich Plum Cake (500g)", 140.0, 320.0, 12, "egg", "christmas", xmas_win[0], xmas_win[1]),
+        ("Rich Plum Cake (500g)", 140.0, 320.0, 12, "egg", "christmas", None, None),
     ]
 
     added_items = 0
@@ -715,6 +715,76 @@ def seed_menu_update(db_path: str) -> dict:
     }
 
 
+def seed_demo_riders(db_path: str) -> dict:
+    """Create 5 made-up demo delivery rider accounts without storing passwords in code.
+
+    Temporary passwords are read from env vars RIDER_DEMO_PASSWORD_1..5 if provided,
+    otherwise freshly generated at runtime with secrets.token_urlsafe(9).
+    Returns created credentials so the caller can display them once securely.
+    """
+    import secrets
+    from werkzeug.security import generate_password_hash
+    from app import create_app
+
+    # Run app's standard idempotent schema migrations (widens users.role CHECK for 'rider', etc.)
+    old_db_env = os.environ.get("BAKERY_DB")
+    os.environ["BAKERY_DB"] = os.path.abspath(db_path)
+    try:
+        mig_app = create_app()
+        mig_app.config["TESTING"] = True
+        mig_app.test_client().get("/shop")
+    finally:
+        if old_db_env is None:
+            os.environ.pop("BAKERY_DB", None)
+        else:
+            os.environ["BAKERY_DB"] = old_db_env
+
+    con = sqlite3.connect(db_path, isolation_level=None, timeout=5.0)
+    con.row_factory = sqlite3.Row
+    con.execute("PRAGMA foreign_keys = ON")
+    con.execute("PRAGMA busy_timeout = 5000")
+    con.execute("PRAGMA journal_mode = WAL")
+
+    demo_riders = [
+        ("rider_arjun", "Arjun Rao", "9000011101", "RIDER_DEMO_PASSWORD_1"),
+        ("rider_meena", "Meena Devi", "9000011102", "RIDER_DEMO_PASSWORD_2"),
+        ("rider_suresh", "Suresh Babu", "9000011103", "RIDER_DEMO_PASSWORD_3"),
+        ("rider_kavya", "Kavya Reddy", "9000011104", "RIDER_DEMO_PASSWORD_4"),
+        ("rider_ravi", "Ravi Teja", "9000011105", "RIDER_DEMO_PASSWORD_5"),
+    ]
+    now_iso = f"{date.today().isoformat()}T09:00:00"
+    created = []
+    skipped = 0
+    con.execute("BEGIN IMMEDIATE")
+    try:
+        for username, display_name, phone, env_key in demo_riders:
+            if con.execute("SELECT 1 FROM users WHERE username=?", (username,)).fetchone():
+                skipped += 1
+                continue
+            temp_pw = (os.environ.get(env_key) or "").strip() or secrets.token_urlsafe(9)
+            con.execute(
+                """INSERT INTO users(username, password_hash, role, display_name, phone, is_active, created_at)
+                   VALUES(?, ?, 'rider', ?, ?, 1, ?)""",
+                (username, generate_password_hash(temp_pw), display_name, phone, now_iso),
+            )
+            created.append(
+                {
+                    "username": username,
+                    "display_name": display_name,
+                    "phone": phone,
+                    "temp_password": temp_pw,
+                }
+            )
+        con.execute("COMMIT")
+    except Exception:
+        con.execute("ROLLBACK")
+        raise
+    finally:
+        con.close()
+
+    return {"created": created, "skipped": skipped}
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Seed sample data into Bakery Billing SQLite DB.")
     parser.add_argument("--db", default=os.environ.get("BAKERY_DB", "bakery.db"), help="SQLite DB path")
@@ -737,6 +807,11 @@ def main() -> None:
         "--with-menu-update",
         action="store_true",
         help="Idempotently add the updated regular combos and 5-gathering bulk combos.",
+    )
+    parser.add_argument(
+        "--with-demo-riders",
+        action="store_true",
+        help="Create 5 demo delivery rider accounts with runtime-generated temporary passwords.",
     )
     args = parser.parse_args()
     result = seed_database(args.db)
@@ -771,6 +846,11 @@ def main() -> None:
             f"Menu update '{args.db}': +{mres['products_added']} products, "
             f"+{mres['regular_combos_added']} regular combos, +{mres['bulk_combos_added']} bulk combos."
         )
+    if args.with_demo_riders:
+        rres = seed_demo_riders(args.db)
+        print(f"Demo riders '{args.db}': created={len(rres['created'])}, skipped={rres['skipped']}.")
+        for r in rres["created"]:
+            print(f"  - {r['display_name']} | username={r['username']} | phone={r['phone']} | temp_pw={r['temp_password']}")
 
 
 if __name__ == "__main__":

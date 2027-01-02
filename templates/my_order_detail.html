@@ -28,7 +28,7 @@
   <div class="receipt-meta">
     <span><strong>Order #:</strong> {{ bill.id }}</span>
     <span><strong>Date:</strong> {{ bill.day }}</span>
-    <span><strong>Time:</strong> {{ bill.created_at[11:16] }} IST</span>
+    <span><strong>Time:</strong> {{ bill.created_at|ist_time }} IST</span>
   </div>
   <div class="receipt-meta" style="margin-top:-4px;">
     <span><strong>Fulfillment:</strong> {{ fulfillment_labels.get(bill.fulfillment_type, bill.fulfillment_type) }}</span>

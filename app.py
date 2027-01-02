@@ -211,6 +211,7 @@ CREATE TABLE IF NOT EXISTS combos (
     notice_hours INTEGER NOT NULL DEFAULT 0 CHECK (notice_hours >= 0),
     bulk_category TEXT,
     allow_preorder INTEGER NOT NULL DEFAULT 1 CHECK (allow_preorder IN (0, 1)),
+    image_path TEXT,
     is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
     created_at TEXT NOT NULL
 );
@@ -373,6 +374,7 @@ CREATE TABLE IF NOT EXISTS bills (
     delivery_lat REAL,
     delivery_lng REAL,
     rider_id INTEGER,
+    picked_up_at TEXT,
     delivery_started_at TEXT,
     delivered_at TEXT,
     delivered_anim_seen_at TEXT,
@@ -584,11 +586,54 @@ def to_money(value) -> Decimal:
 
 
 IST = timezone(timedelta(hours=5, minutes=30))
+MAX_ORDER_NOTES_LEN = 200
 
 
 def now_ist() -> datetime:
-    """Current Indian Standard Time (UTC+05:30) as naive datetime for SQLite storage."""
+    """Current Indian Standard Time (UTC+05:30) as naive datetime for SQLite comparisons."""
     return datetime.now(IST).replace(tzinfo=None)
+
+
+def now_ist_iso() -> str:
+    """Current Asia/Kolkata timestamp with explicit +05:30 offset (never ambiguous)."""
+    return datetime.now(IST).isoformat(timespec="seconds")
+
+
+def parse_to_ist_datetime(raw: str | None) -> datetime | None:
+    """Parse an ISO timestamp into Asia/Kolkata wall clock without ever shifting twice.
+
+    - Offset-aware values (ending in Z or +HH:MM/-HH:MM) are converted to Asia/Kolkata once.
+    - Legacy naive values (no offset) keep their stored wall clock unchanged.
+    """
+    if not raw:
+        return None
+    text = str(raw).strip()
+    if not text:
+        return None
+    norm = text[:-1] + "+00:00" if text.endswith("Z") else text
+    try:
+        dt = datetime.fromisoformat(norm)
+    except ValueError:
+        return None
+    if dt.tzinfo is not None:
+        return dt.astimezone(IST).replace(tzinfo=None)
+    return dt
+
+
+def format_ist_time(raw: str | None) -> str:
+    """Format an ISO timestamp as HH:MM in Asia/Kolkata (without shifting twice)."""
+    dt = parse_to_ist_datetime(raw)
+    if dt is not None:
+        return dt.strftime("%H:%M")
+    return str(raw)[11:16] if raw and len(str(raw)) >= 16 else ""
+
+
+def format_ist_datetime(raw: str | None) -> str:
+    """Format an ISO timestamp as YYYY-MM-DD HH:MM in Asia/Kolkata (without shifting twice)."""
+    dt = parse_to_ist_datetime(raw)
+    if dt is not None:
+        return dt.strftime("%Y-%m-%d %H:%M")
+    return str(raw)[:16].replace("T", " ") if raw else ""
 
 
 def today_ist() -> date:
@@ -886,6 +931,49 @@ DEFAULT_PRODUCT_IMAGES = {
     "date & walnut cake (250g)": "date-walnut-cake.jpg",
     "rich plum cake (500g)": "rich-plum-cake.jpg",
 }
+
+
+DEFAULT_COMBO_IMAGES = {
+    "quick puff & coffee": "quick-puff-coffee.jpg",
+    "cupcake tea break": "cupcake-tea-break.jpg",
+    "evening tea pair": "evening-tea-pair.jpg",
+    "duo sandwich & coffee": "duo-sandwich-coffee.jpg",
+    "duo pastry & tea": "duo-pastry-tea.jpg",
+    "weekend house party pack": "weekend-house-party.jpg",
+    "cozy house party box (6 people)": "cozy-house-party-box.jpg",
+    "sandwich & brownie night (6 people)": "sandwich-brownie-night.jpg",
+    "classic party feast (10 people)": "classic-party-feast.jpg",
+    "cupcake & pizza party (10 people)": "cupcake-pizza-party.jpg",
+    "house party savoury box": "house-party-savoury-box.jpg",
+    "sweet bites return gift box": "sweet-bites-return-gift.jpg",
+    "paneer roll box": "paneer-roll-box.jpg",
+    "veg puff party tray": "veg-puff-party-tray.svg",
+    "birthday celebration combo": "birthday-celebration-combo.svg",
+    "celebration party pack": "celebration-party-pack.svg",
+    "grand event all-in-one pack": "grand-event-pack.svg",
+    "student snack box": "student-snack-box.svg",
+    "office tea break combo": "office-tea-break.svg",
+    "morning meeting croissant pack": "morning-meeting-croissant.svg",
+    "executive meeting break": "executive-meeting-break.svg",
+    "cold coffee meeting pack": "cold-coffee-meeting-pack.svg",
+    "masala bun snack pack": "masala-bun-snack-pack.svg",
+    "premium cookie gift hamper": "premium-cookie-hamper.svg",
+    "prasadam & savoury pack": "prasadam-savoury-pack.svg",
+    "wedding tiered cake & sweets": "wedding-tiered-cake.svg",
+}
+
+
+def resolve_combo_image_url(name: str | None, image_path: str | None) -> str | None:
+    """Return owner-uploaded combo image URL first, else built-in combo image if present."""
+    if image_path and SAFE_IMAGE_NAME_RE.match(image_path):
+        return url_for("serve_product_image", filename=image_path)
+    key = (name or "").strip().lower()
+    fname = DEFAULT_COMBO_IMAGES.get(key)
+    if fname:
+        full_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static", "combo_images", fname)
+        if os.path.isfile(full_path):
+            return url_for("static", filename=f"combo_images/{fname}")
+    return None
 
 
 def resolve_product_image_url(name: str | None, image_path: str | None) -> str | None:
@@ -1249,7 +1337,10 @@ def create_app() -> Flask:
     application.config["ONLINE_TAX_PERCENT"] = tax_env
 
     application.jinja_env.filters["inr"] = format_inr
+    application.jinja_env.filters["ist_time"] = format_ist_time
+    application.jinja_env.filters["ist_datetime"] = format_ist_datetime
     application.jinja_env.globals["product_image_url"] = resolve_product_image_url
+    application.jinja_env.globals["combo_image_url"] = resolve_combo_image_url
 
     def ensure_schema_upgrades(con: sqlite3.Connection) -> None:
         user_cols = {r[1] for r in con.execute("PRAGMA table_info(users)").fetchall()}
@@ -1580,6 +1671,10 @@ def create_app() -> Flask:
                 "ALTER TABLE combos ADD COLUMN allow_preorder INTEGER NOT NULL DEFAULT 1 "
                 "CHECK (allow_preorder IN (0, 1))"
             )
+        if "image_path" not in combo_cols:
+            con.execute("ALTER TABLE combos ADD COLUMN image_path TEXT")
+        if "picked_up_at" not in bill_cols:
+            con.execute("ALTER TABLE bills ADD COLUMN picked_up_at TEXT")
         # Assign sensible gathering categories to any existing bulk packs missing bulk_category
         bulk_unassigned = con.execute(
             "SELECT id, name FROM combos WHERE menu_scope='bulk' AND (bulk_category IS NULL OR bulk_category='')"
@@ -1610,6 +1705,15 @@ def create_app() -> Flask:
         con.execute(
             "UPDATE combos SET description = TRIM(REPLACE(description, '(Placeholder price)', '')) "
             "WHERE description LIKE '%(Placeholder price)%'"
+        )
+        # Keep Rich Plum Cake (500g) year-round and remove the ended 2026 Christmas sample offer.
+        con.execute(
+            "UPDATE products SET available_from = NULL, available_to = NULL "
+            "WHERE name = 'Rich Plum Cake (500g)' AND available_to = '2027-01-07'"
+        )
+        con.execute(
+            "DELETE FROM offers WHERE name = 'Christmas Plum Cake ₹40 Off' "
+            "AND festival_key = 'christmas' AND end_date = '2027-01-07'"
         )
         setting_cols = {r[1] for r in con.execute("PRAGMA table_info(settings)").fetchall()}
         if "theme_mode" not in setting_cols:
@@ -1974,6 +2078,7 @@ def create_app() -> Flask:
             row_keys = set(row.keys())
             bcat = row["bulk_category"] if "bulk_category" in row_keys else None
             allow_pre = int(row["allow_preorder"]) if "allow_preorder" in row_keys and row["allow_preorder"] is not None else 1
+            c_img = row["image_path"] if "image_path" in row_keys else None
             notice_h = int(row["notice_hours"])
             preorder_only = available <= 0 and bool(allow_pre)
             unavailable = available <= 0 and not bool(allow_pre)
@@ -1991,6 +2096,7 @@ def create_app() -> Flask:
                 "min_qty": int(row["min_qty"]),
                 "notice_hours": notice_h,
                 "allow_preorder": allow_pre,
+                "image_path": c_img,
                 "preorder_only": preorder_only,
                 "unavailable": unavailable,
                 "is_active": int(row["is_active"]),
@@ -4064,7 +4170,8 @@ def create_app() -> Flask:
             deliv_lat, deliv_lng, deliv_coords_ok = parse_lat_lng(
                 request.form.get("delivery_lat"), request.form.get("delivery_lng")
             )
-            notes = request.form.get("order_notes", "").strip()[:300]
+            raw_notes = request.form.get("order_notes", "").strip()
+            notes = raw_notes[:MAX_ORDER_NOTES_LEN]
             is_preorder = request.form.get("is_preorder", "0") == "1"
             scheduled_raw = request.form.get("scheduled_for", "").strip()
             scheduled_norm, scheduled_dt = parse_preorder_datetime(scheduled_raw) if is_preorder else (None, None)
@@ -4093,6 +4200,8 @@ def create_app() -> Flask:
                 flash("Please enter your full delivery address (at least 8 characters).", "error")
             elif fulfillment == "delivery" and not phone_val:
                 flash("Please enter a valid contact phone number for delivery.", "error")
+            elif len(raw_notes) > MAX_ORDER_NOTES_LEN:
+                flash(f"Order notes must be {MAX_ORDER_NOTES_LEN} characters or fewer.", "error")
             elif phone_raw and not phone_ok:
                 flash("Please enter a valid phone number (7–15 digits).", "error")
             elif summary.get("requires_preorder") and not is_preorder:
@@ -4113,7 +4222,7 @@ def create_app() -> Flask:
                 flash("Event pre-order date must be within the next 12 months.", "error")
             else:
                 today_iso = today_ist().isoformat()
-                now_iso = now_ist().isoformat(timespec="seconds")
+                now_iso = now_ist_iso()
                 online_tax = application.config["ONLINE_TAX_PERCENT"]
                 try:
                     with transaction(con):
@@ -5646,7 +5755,7 @@ def create_app() -> Flask:
 
             now = now_ist()
             day_iso = now.date().isoformat()
-            created_at = now.isoformat(timespec="seconds")
+            created_at = now_ist_iso()
 
             if picked:
                 redeemed_bday = get_redeemed_birthday_offer_ids(con, selected_customer_id, now.year)
@@ -6913,7 +7022,7 @@ def create_app() -> Flask:
             """SELECT b.id, b.day, b.created_at, b.customer_name, b.delivery_phone,
                       b.delivery_address, b.delivery_lat, b.delivery_lng, b.order_notes,
                       b.order_status, b.tracking_active, b.total, b.payment_status,
-                      b.delivery_started_at, b.delivered_at,
+                      b.picked_up_at, b.delivery_started_at, b.delivered_at,
                       b.rider_last_lat, b.rider_last_lng, b.rider_last_updated_at,
                       COALESCE(SUM(bi.qty), 0) AS item_count
                FROM bills b
@@ -6948,12 +7057,40 @@ def create_app() -> Flask:
             },
         )
 
+    @application.post("/rider/orders/<int:bill_id>/pickup")
+    @rider_required
+    def rider_mark_picked_up(bill_id: int):
+        con = get_db()
+        rid = g.user["id"]
+        now_iso = now_ist_iso()
+        with transaction(con):
+            bill = con.execute(
+                "SELECT id, rider_id, status, order_status, fulfillment_type, picked_up_at FROM bills WHERE id=?",
+                (bill_id,),
+            ).fetchone()
+            if bill is None or bill["rider_id"] != rid:
+                abort(403, description="This delivery order is not assigned to you.")
+            if bill["status"] != "active" or bill["fulfillment_type"] != "delivery":
+                flash("This order is no longer active for delivery.", "error")
+                return redirect(url_for("rider_dashboard"))
+            if bill["order_status"] not in ("accepted", "preparing", "ready"):
+                flash(f"Order #{bill_id} cannot be marked picked up from its current status.", "error")
+                return redirect(url_for("rider_dashboard"))
+            con.execute(
+                """UPDATE bills
+                   SET picked_up_at=COALESCE(picked_up_at, ?), tracking_active=0
+                   WHERE id=? AND rider_id=? AND status='active'""",
+                (now_iso, bill_id, rid),
+            )
+        flash(f"Order #{bill_id} marked Picked up! Tap 'Out for delivery' when you begin the trip.", "success")
+        return redirect(url_for("rider_dashboard"))
+
     @application.post("/rider/orders/<int:bill_id>/start")
     @rider_required
     def rider_start_delivery(bill_id: int):
         con = get_db()
         rid = g.user["id"]
-        now_iso = now_ist().isoformat(timespec="seconds")
+        now_iso = now_ist_iso()
         with transaction(con):
             bill = con.execute(
                 "SELECT id, rider_id, status, order_status, fulfillment_type FROM bills WHERE id=?",
@@ -6973,9 +7110,10 @@ def create_app() -> Flask:
             con.execute(
                 """UPDATE bills
                    SET order_status='out_for_delivery', tracking_active=1,
+                       picked_up_at=COALESCE(picked_up_at, ?),
                        delivery_started_at=COALESCE(delivery_started_at, ?)
                    WHERE id=? AND rider_id=? AND status='active'""",
-                (now_iso, bill_id, rid),
+                (now_iso, now_iso, bill_id, rid),
             )
         flash(f"Order #{bill_id} is now Out for delivery! Tap 'Share live location' to allow GPS updates.", "success")
         return redirect(url_for("rider_dashboard"))
@@ -6985,7 +7123,7 @@ def create_app() -> Flask:
     def rider_mark_delivered(bill_id: int):
         con = get_db()
         rid = g.user["id"]
-        now_iso = now_ist().isoformat(timespec="seconds")
+        now_iso = now_ist_iso()
         with transaction(con):
             bill = con.execute(
                 "SELECT id, rider_id, status, order_status FROM bills WHERE id=?",
@@ -7014,7 +7152,7 @@ def create_app() -> Flask:
         lat_val, lng_val, coords_ok = parse_lat_lng(payload.get("lat"), payload.get("lng"))
         if not coords_ok or lat_val is None or lng_val is None:
             return jsonify({"ok": False, "error": "Invalid latitude or longitude."}), 400
-        now_iso = now_ist().isoformat(timespec="seconds")
+        now_iso = now_ist_iso()
         with transaction(con):
             bill = con.execute(
                 "SELECT id, rider_id, status, order_status, tracking_active FROM bills WHERE id=?",
@@ -7077,9 +7215,12 @@ def create_app() -> Flask:
         location_available = False
         if is_live_active and bill["rider_last_lat"] is not None and bill["rider_last_lng"] is not None and bill["rider_last_updated_at"]:
             try:
-                upd_dt = datetime.fromisoformat(bill["rider_last_updated_at"])
-                stale_seconds = max(0, int((now_ist() - upd_dt).total_seconds()))
-                location_available = stale_seconds <= 45
+                upd_dt = parse_to_ist_datetime(bill["rider_last_updated_at"])
+                if upd_dt is not None:
+                    stale_seconds = max(0, int((now_ist() - upd_dt).total_seconds()))
+                    location_available = stale_seconds <= 45
+                else:
+                    location_available = False
             except ValueError:
                 location_available = False
         return jsonify({
@@ -7911,13 +8052,28 @@ def create_app() -> Flask:
             elif item_err:
                 flash(item_err, "error")
             else:
+                new_img = combo.get("image_path")
+                old_img = combo.get("image_path")
+                remove_img = request.form.get("remove_image") == "1"
+                file_obj = request.files.get("image")
+                img_err = None
+                if file_obj and (file_obj.filename or "").strip():
+                    saved_name, img_err = validate_and_save_product_image(file_obj, application.config["DB"])
+                    if not img_err:
+                        new_img = saved_name
+                elif remove_img:
+                    new_img = None
+                if img_err:
+                    flash(img_err, "error")
+                    prods = con.execute("SELECT id, name, cost, price, stock FROM products ORDER BY name COLLATE NOCASE").fetchall()
+                    return render_template("combo_edit.html", combo=combo, products=prods)
                 with transaction(con):
                     con.execute(
                         """UPDATE combos
                            SET name=?, description=?, menu_group=?, combo_price=?,
-                               notice_hours=?, allow_preorder=?, is_active=?
+                               notice_hours=?, allow_preorder=?, image_path=?, is_active=?
                            WHERE id=? AND menu_scope='regular'""",
-                        (name, description or None, menu_group, float(to_money(combo_price)), c_notice, allow_preorder, is_active, combo_id),
+                        (name, description or None, menu_group, float(to_money(combo_price)), c_notice, allow_preorder, new_img, is_active, combo_id),
                     )
                     con.execute("DELETE FROM combo_items WHERE combo_id=?", (combo_id,))
                     for pid, qty in items:
@@ -7925,6 +8081,8 @@ def create_app() -> Flask:
                             "INSERT INTO combo_items(combo_id, product_id, qty) VALUES(?,?,?)",
                             (combo_id, pid, qty),
                         )
+                if old_img and old_img != new_img:
+                    remove_product_image_file(application.config["DB"], old_img)
                 updated = [
                     c
                     for c in fetch_combos_enriched(con, menu_scope="regular", only_active=False, include_cost=True)
@@ -8303,7 +8461,8 @@ def create_app() -> Flask:
         payment_method = request.form.get("payment_method", "cash_on_pickup").strip().lower()
         phone_raw = request.form.get("delivery_phone", "").strip()
         address = request.form.get("delivery_address", "").strip()[:400]
-        notes = request.form.get("order_notes", "").strip()[:400]
+        raw_notes = request.form.get("order_notes", "").strip()
+        notes = raw_notes[:MAX_ORDER_NOTES_LEN]
         idem_key = (request.form.get("idempotency_key") or "").strip()[:80]
 
         if idem_key:
@@ -8351,6 +8510,9 @@ def create_app() -> Flask:
         if payment_method not in ("cash_on_pickup", "razorpay"):
             flash("Choose a valid payment method.", "error")
             return redirect(url_for("bulk_orders"))
+        if len(raw_notes) > MAX_ORDER_NOTES_LEN:
+            flash(f"Special instructions must be {MAX_ORDER_NOTES_LEN} characters or fewer.", "error")
+            return redirect(url_for("bulk_orders"))
         if fulfillment == "delivery" and payment_method == "cash_on_pickup":
             flash("Cash on pickup is only available for pickup orders. Choose Razorpay for delivery.", "error")
             return redirect(url_for("bulk_orders"))
@@ -8378,7 +8540,7 @@ def create_app() -> Flask:
         ]
         combo_lines = expand_combo_for_bill(item, comp_rows, qty)
         calc = calculate_bill([], "percent", ZERO, online_tax, combo_lines=combo_lines)
-        now_iso = now_ist().isoformat(timespec="seconds")
+        now_iso = now_ist_iso()
 
         with transaction(con):
             cur = con.execute(
@@ -8581,13 +8743,28 @@ def create_app() -> Flask:
             elif item_err:
                 flash(item_err, "error")
             else:
+                new_img = item.get("image_path")
+                old_img = item.get("image_path")
+                remove_img = request.form.get("remove_image") == "1"
+                file_obj = request.files.get("image")
+                img_err = None
+                if file_obj and (file_obj.filename or "").strip():
+                    saved_name, img_err = validate_and_save_product_image(file_obj, application.config["DB"])
+                    if not img_err:
+                        new_img = saved_name
+                elif remove_img:
+                    new_img = None
+                if img_err:
+                    flash(img_err, "error")
+                    prods = con.execute("SELECT id, name, cost, price, stock FROM products ORDER BY name COLLATE NOCASE").fetchall()
+                    return render_template("bulk_item_edit.html", item=item, products=prods)
                 with transaction(con):
                     con.execute(
                         """UPDATE combos
                            SET name=?, description=?, bulk_category=?, combo_price=?,
-                               min_qty=?, notice_hours=?, is_active=?
+                               min_qty=?, notice_hours=?, image_path=?, is_active=?
                            WHERE id=? AND menu_scope='bulk'""",
-                        (name, description or None, bulk_category, float(to_money(combo_price)), min_qty, notice_hours, is_active, combo_id),
+                        (name, description or None, bulk_category, float(to_money(combo_price)), min_qty, notice_hours, new_img, is_active, combo_id),
                     )
                     con.execute("DELETE FROM combo_items WHERE combo_id=?", (combo_id,))
                     for pid, qty in items:
@@ -8595,6 +8772,8 @@ def create_app() -> Flask:
                             "INSERT INTO combo_items(combo_id, product_id, qty) VALUES(?,?,?)",
                             (combo_id, pid, qty),
                         )
+                if old_img and old_img != new_img:
+                    remove_product_image_file(application.config["DB"], old_img)
                 updated = [
                     c
                     for c in fetch_combos_enriched(con, menu_scope="bulk", only_active=False, include_cost=True)

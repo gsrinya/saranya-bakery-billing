@@ -111,7 +111,7 @@
             <strong>#{{ o.id }}</strong>
             <div class="muted" style="font-size:0.78rem;">{{ o.item_count }} item{{ '' if o.item_count == 1 else 's' }}{% if o.is_bulk %} · Bulk{% endif %}</div>
           </td>
-          <td data-label="Date">{{ o.day }}<div class="muted" style="font-size:0.78rem;">{{ o.created_at[11:16] }} IST</div></td>
+          <td data-label="Date">{{ o.day }}<div class="muted" style="font-size:0.78rem;">{{ o.created_at|ist_time }} IST</div></td>
           <td data-label="Customer" class="stack-mobile">
             {% if o.customer_id %}
               <a href="{{ url_for('customer_detail', cid=o.customer_id) }}"><strong>{{ o.customer_name or 'Customer' }}</strong></a>

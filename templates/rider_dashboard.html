@@ -45,9 +45,15 @@
 
       <div class="rider-actions">
         {% if o.order_status != 'out_for_delivery' %}
+          {% if not o.picked_up_at %}
+            <form method="post" action="{{ url_for('rider_mark_picked_up', bill_id=o.id) }}" style="margin:0; flex:1 1 130px;">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <button type="submit" class="btn-secondary" style="width:100%;">Mark Picked Up</button>
+            </form>
+          {% endif %}
           <form method="post" action="{{ url_for('rider_start_delivery', bill_id=o.id) }}" style="margin:0; flex:1 1 130px;">
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-            <button type="submit" style="width:100%;">Start delivery</button>
+            <button type="submit" style="width:100%;">Out for Delivery</button>
           </form>
         {% else %}
           <button
@@ -67,12 +73,14 @@
       <div id="rider-loc-status-{{ o.id }}" class="muted" style="margin-top:8px; font-size:0.82rem;" role="status" aria-live="polite">
         {% if o.order_status == 'out_for_delivery' %}
           {% if o.rider_last_updated_at %}
-            Last GPS sent: {{ o.rider_last_updated_at[:16]|replace('T', ' ') }}
+            Last GPS sent: {{ o.rider_last_updated_at|ist_datetime }} IST
           {% else %}
             Live GPS not started yet. Tap "Share live location" to allow GPS updates every 10s.
           {% endif %}
+        {% elif o.picked_up_at %}
+          Picked up at {{ o.picked_up_at|ist_time }} IST — location sharing stays off until you tap "Out for Delivery".
         {% else %}
-          Tap "Start delivery" when leaving the bakery.
+          Tap "Mark Picked Up" when collecting the order, then "Out for Delivery" to begin tracking.
         {% endif %}
       </div>
     </article>
@@ -88,7 +96,7 @@
       <div style="display:flex; justify-content:space-between; align-items:center; padding:8px 0; border-bottom:1px solid #efebe4; font-size:0.88rem; gap:8px;">
         <div>
           <strong>Order #{{ o.id }}</strong> · {{ o.customer_name or 'Customer' }}
-          <div class="muted" style="font-size:0.78rem;">{{ (o.delivered_at or o.day)[:16]|replace('T', ' ') }}</div>
+          <div class="muted" style="font-size:0.78rem;">{{ (o.delivered_at or o.day)|ist_datetime }} IST</div>
         </div>
         <span class="badge ok">Delivered</span>
       </div>

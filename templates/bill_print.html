@@ -34,7 +34,7 @@
   <div class="receipt-meta">
     <span><strong>Bill #:</strong> {{ bill.id }}</span>
     <span><strong>Date:</strong> {{ bill.day }}</span>
-    <span><strong>Time:</strong> {{ bill.created_at[11:16] }} IST</span>
+    <span><strong>Time:</strong> {{ bill.created_at|ist_time }} IST</span>
   </div>
   <div class="receipt-meta" style="margin-top:-4px;">
     <span>
@@ -51,6 +51,17 @@
       </span>
     </span>
   </div>
+  {% set _ps = payment_status_labels.get(bill.payment_status, bill.payment_status) %}
+  {% set _pm = 'Razorpay' if bill.payment_method == 'razorpay' else 'Cash on pickup' if bill.payment_method == 'cash_on_pickup' else 'Cash' %}
+  <div class="receipt-meta" style="margin-top:-4px;">
+    <span><strong>Payment:</strong> {{ _ps }}{% if _pm|lower != _ps|lower %} ({{ _pm }}){% endif %}</span>
+    {% if bill.order_source == 'online' %}
+      <span><strong>Fulfillment:</strong> {{ fulfillment_labels.get(bill.fulfillment_type, bill.fulfillment_type) }}</span>
+    {% endif %}
+  </div>
+  {% if bill.order_notes %}
+    <div class="wrap-text" style="font-size:0.88rem; margin-bottom:8px;"><strong>Notes:</strong> {{ bill.order_notes }}</div>
+  {% endif %}
 
   <div class="table-wrap">
     <table>

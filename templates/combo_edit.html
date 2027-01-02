@@ -14,7 +14,7 @@
 
 <div class="card" style="max-width: 760px;">
   <p class="muted" style="margin-top:0;">Past bills keep their saved combo names and prices even after editing or pausing.</p>
-  <form method="post" class="form-stack">
+  <form method="post" enctype="multipart/form-data" class="form-stack">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <div class="form-grid">
       <label class="field">
@@ -72,6 +72,28 @@
         </div>
         {% endfor %}
       </div>
+    </div>
+
+    <div>
+      <strong style="display:block; margin-bottom:6px; font-size:0.9rem;">Combo photo (JPG/PNG/WebP, max 2 MB)</strong>
+      {% set c_img_url = combo_image_url(combo.name, combo.image_path) %}
+      {% if combo.image_path %}
+        <div style="display:flex; align-items:center; gap:12px; margin-bottom:8px; flex-wrap:wrap;">
+          <img src="{{ url_for('serve_product_image', filename=combo.image_path) }}" alt="{{ combo.name }}" style="width:112px; height:84px; object-fit:cover; border-radius:8px; border:1px solid var(--border);">
+          <label style="display:inline-flex; align-items:center; gap:6px; font-size:0.88rem; cursor:pointer;">
+            <input type="checkbox" name="remove_image" value="1" style="width:18px; height:18px;">
+            Remove uploaded photo
+          </label>
+        </div>
+      {% elif c_img_url %}
+        <div style="display:flex; align-items:center; gap:12px; margin-bottom:8px; flex-wrap:wrap;">
+          <img src="{{ c_img_url }}" alt="{{ combo.name }}" style="width:112px; height:84px; object-fit:cover; border-radius:8px; border:1px solid var(--border);">
+          <span class="muted" style="font-size:0.84rem;">Built-in combo image. Upload your own below anytime to replace it.</span>
+        </div>
+      {% else %}
+        <div class="muted" style="font-size:0.84rem; margin-bottom:6px;">No image uploaded yet — storefront shows a labelled placeholder.</div>
+      {% endif %}
+      <input type="file" name="image" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" style="padding:8px;">
     </div>
 
     <label style="display:inline-flex; align-items:center; gap:8px; font-weight:600; cursor:pointer;">
